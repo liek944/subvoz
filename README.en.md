@@ -6,7 +6,7 @@
 
 ![Subvoz under the webcam](docs/img/hero.png)
 
-![Demo: the text scrolls while you talk and waits when you pause](docs/img/demo.gif)
+![Demo: offline voice-following Teleprompter and Interview STAR cue-card beat tracking](docs/img/demo.gif)
 
 ## Features
 

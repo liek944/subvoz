@@ -6,7 +6,7 @@
 
 ![Subvoz bajo la webcam](docs/img/hero.png)
 
-![Demo: el texto avanza mientras hablas y se detiene en las pausas](docs/img/demo.gif)
+![Demo: Teleprompter con seguimiento por voz sin conexión y tarjetas STAR de Entrevista](docs/img/demo.gif)
 
 ## Características
 
