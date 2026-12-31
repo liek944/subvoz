@@ -59,7 +59,7 @@ class WordTracker:
         self._paused = threading.Event()
         self._reset_pending = threading.Event()
         self._seek_seq = 0
-        self._aligner: ScriptAligner | None = None
+        self._aligner: Any = None
         self._thread: threading.Thread | None = None
         self._cached_key: tuple[str, Path] | None = None
         self._recognizer: Any = None
@@ -76,9 +76,10 @@ class WordTracker:
         script_text: str,
         lang: str,
         *,
+        aligner: Any | None = None,
         recognizer_factory: Callable[[ModelSpec, Path], Any] | None = None,
     ) -> bool:
-        """Inicia el hilo de seguimiento para `script_text` en el idioma `lang`."""
+        """Inicia el hilo de seguimiento para `script_text` (o `aligner` dado) en `lang`."""
         self.stop()
         self.error = ""
         self.error_code = ""
@@ -121,10 +122,10 @@ class WordTracker:
                 self.error = str(e)
                 return False
 
-        aligner = ScriptAligner(tokenize_script(script_text))
+        active_aligner = ScriptAligner(tokenize_script(script_text)) if aligner is None else aligner
         with self._state_lock:
-            self._aligner = aligner
-            self.word_index = -1
+            self._aligner = active_aligner
+            self.word_index = active_aligner.cursor
             self._seek_seq += 1
 
         self._drain_queue()
@@ -135,12 +136,26 @@ class WordTracker:
         self.active = True
         self._thread = threading.Thread(
             target=self._worker,
-            args=(self._recognizer, aligner),
+            args=(self._recognizer,),
             daemon=True,
             name="mirada-speech",
         )
         self._thread.start()
         return True
+
+    def set_aligner(self, aligner: Any) -> None:
+        """Reemplaza el alineador activo y reinicia el stream sin recargar el modelo."""
+        with self._state_lock:
+            self._aligner = aligner
+            self.word_index = aligner.cursor if aligner is not None else -1
+            self._seek_seq += 1
+            self._reset_pending.set()
+            if not self._stop.is_set():
+                self._drain_queue()
+                try:
+                    self._queue.put_nowait(_RESET_MARKER)
+                except queue.Full:
+                    pass
 
     def push_audio(self, samples: Any, samplerate: int) -> None:
         """Encola audio de forma no bloqueante; descarta si la cola está llena o en pausa."""
@@ -213,7 +228,7 @@ class WordTracker:
                 self._reset_pending.clear()
             return need_reset, self._seek_seq
 
-    def _worker(self, recognizer: Any, aligner: ScriptAligner) -> None:
+    def _worker(self, recognizer: Any) -> None:
         try:
             stream = recognizer.create_stream()
         except Exception as e:
@@ -284,8 +299,10 @@ class WordTracker:
                     continue
 
                 with self._state_lock:
+                    aligner = self._aligner
                     if (
-                        seq != self._seek_seq
+                        aligner is None
+                        or seq != self._seek_seq
                         or self._reset_pending.is_set()
                         or self._stop.is_set()
                         or self._paused.is_set()

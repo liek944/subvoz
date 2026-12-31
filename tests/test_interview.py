@@ -2,11 +2,13 @@ import json
 import stat
 
 from mirada.interview import (
+    BeatMatcher,
     InterviewBeat,
     InterviewDeck,
     InterviewTab,
     all_deck_cards,
     append_card_markdown,
+    beat_anchors,
     deck_card_at,
     deck_remote_state,
     deck_tag_index,
@@ -14,6 +16,7 @@ from mirada.interview import (
     format_star_card,
     is_sample_deck,
     load_deck,
+    parse_beat_line,
     parse_cards,
     parse_star_line,
     sample_deck,
@@ -158,6 +161,7 @@ def test_deck_remote_state_serializable():
     assert "conflict" in encoded["cards"][0]["tags"]
     assert "conflict" in encoded["tags"]
     assert encoded["beat_count"] == 4
+    assert [b["label"] for b in encoded["beats"]] == ["S", "T", "A", "R"]
     assert len(encoded["all_cards"]) == deck.total_cards("en")
 
 
@@ -227,3 +231,92 @@ def test_timer_duration_and_zones():
     assert timer_zone(120.0, 120) == "over"
     assert timer_zone(200.0, 120) == "over"
     assert timer_zone(50.0, 0) == "ok"
+
+
+def test_parse_beat_line_and_beat_anchors():
+    assert parse_beat_line("S: Load spike") == InterviewBeat("S", "Load spike")
+    assert parse_beat_line("- Shipped hotfix") == InterviewBeat("", "Shipped hotfix")
+    assert parse_beat_line("Plain paragraph") is None
+
+    anchors = beat_anchors("Activé el circuit-breaker y bajé p95 de 1.8 s a 190 ms en 15 min.")
+    assert "active" in anchors and "circuit" in anchors and "breaker" in anchors
+    assert "p95" in anchors and "190" in anchors and "15" in anchors
+    assert "para" not in anchors
+
+    # Fallback para puntos muy cortos sin palabras >= 4 letras.
+    assert beat_anchors("Fix DB") == ("fix", "db")
+    assert beat_anchors("API") == ("api",)
+    assert beat_anchors("...") == ()
+
+
+def test_beat_matcher_paraphrasing_endpoints_skip_noise_and_seek():
+    beats = (
+        InterviewBeat("S", "Product wanted a partner integration shipped in 1 week without load testing."),
+        InterviewBeat("T", "Deliver on the customer commitment without risking checkout reliability."),
+        InterviewBeat("A", "Proposed a feature-flagged MVP, ran staging load probes, and shared latency data."),
+        InterviewBeat("R", "Shipped on time with zero downtime and +28% adoption."),
+    )
+    m = BeatMatcher(beats)
+    assert m.cursor == -1
+
+    # Ruido, palabras fuera de guion y una sola palabra repetida no disparan falsos positivos.
+    assert m.feed_partial("uh yeah let me think about that question") is None
+    assert m.feed_partial("uh yeah let me think about that question product product product") is None
+    assert m.cursor == -1
+
+    # Paráfrasis en parciales y entre endpoints cubre S (índice 0).
+    assert m.commit_endpoint("so the product team asked for a rushed launch") is None
+    assert m.feed_partial("they wanted a partner integration right away") == 0
+    assert m.cursor == 0
+
+    # Repetir palabras del punto anterior nunca retrocede el cursor.
+    assert m.commit_endpoint("product partner integration load testing") is None
+    assert m.cursor == 0
+
+    # Una o dos palabras sueltas de A no bastan para saltar T.
+    assert m.feed_partial("we talked about latency data briefly") is None
+    assert m.cursor == 0
+
+    # Saltar T hablando claramente de A (>=3 anclas distintas, tolerando inflecciones) avanza a A (2).
+    assert m.commit_endpoint("we proposed a feature flagged rollout with staging probes") == 2
+    assert m.cursor == 2
+
+    # Acumulación entre dos frases separadas por endpoint cubre R (3).
+    assert m.commit_endpoint("we shipped ahead of schedule") is None
+    assert m.feed_partial("and saw zero issues plus strong adoption") == 3
+    assert m.cursor == 3
+
+    # Seek manual permite retroceder y volver a detectar un punto.
+    m.seek(0)
+    assert m.cursor == 0
+    assert m.feed_partial("protect customer checkout reliability") == 1
+    m.seek(-99)
+    assert m.cursor == -1
+    m.seek(99)
+    assert m.cursor == 3
+
+
+def test_beat_matcher_off_script_prefix_skip_and_edge_cases():
+    # Tarjeta vacía o con puntuación no falla.
+    empty = BeatMatcher(())
+    assert empty.feed_partial("hello world") is None
+    empty.seek(2)
+    assert empty.cursor == -1
+
+    sparse = BeatMatcher((InterviewBeat("S", "..."), InterviewBeat("T", "Fix DB"), InterviewBeat("A", "API")))
+    # No salta a un punto de una sola ancla, pero sí avanza al punto de 2 anclas.
+    assert sparse.feed_partial("api") is None
+    assert sparse.feed_partial("api fix db") == 1
+    assert sparse.feed_partial("api fix db api") == 2
+
+    # Parciales largos fuera de guion no reescanean prefijos ya comprobados.
+    m = BeatMatcher(
+        (
+            InterviewBeat("S", "Traffic spike tripled payment latency on Friday."),
+            InterviewBeat("T", "Restore service within 15 minutes."),
+        )
+    )
+    chatter = [f"unrelated{i}" for i in range(60)]
+    for i in range(1, len(chatter) + 1):
+        assert m.feed_partial(" ".join(chatter[:i])) is None
+    assert m.feed_partial(" ".join(chatter) + " traffic spike") == 0

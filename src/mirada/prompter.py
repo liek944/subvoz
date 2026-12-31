@@ -26,11 +26,12 @@ from .config import APP, DEFAULTS, is_hex_color, parse_sections
 from .geometry import fit_floating, notch_rect
 from .i18n import tr
 from .interview import (
+    BeatMatcher,
     InterviewBeat,
     InterviewDeck,
     deck_card_at,
     format_duration,
-    parse_star_line,
+    parse_beat_line,
     timer_zone,
 )
 from .macos import float_above_menu_bar
@@ -61,6 +62,7 @@ class Prompter(QWidget):
     closed = Signal()
     voice_toggled = Signal()
     deck_position_changed = Signal(int, int)
+    beat_changed = Signal()
 
     def __init__(
         self,
@@ -82,11 +84,15 @@ class Prompter(QWidget):
         self.interview_mode = deck is not None
         self.blanked = False
         self.active_beat = 0
+        self.completed_beat = -1
         self._timer_start = time.monotonic()
         if self.deck is not None:
             self.deck.active_tab = int(active_tab)
             self.deck.active_card = int(active_card)
             self.deck.clamp(conf.get("language", "es"))
+        self._tracked_beats: tuple[InterviewBeat, ...] | None = (
+            self.current_card_beats() if self.interview_mode else None
+        )
         self.sections = [] if self.interview_mode else parse_sections(text, conf.get("language", "es"))
         self.offset = 0.0
         self._target_offset = 0.0
@@ -210,8 +216,13 @@ class Prompter(QWidget):
             crumbs = []
             for idx, b in enumerate(card.beats):
                 tok = html.escape(b.label or str(idx + 1))
-                if idx == self.active_beat:
+                done = idx <= self.completed_beat
+                if idx == self.active_beat and done:
+                    crumbs.append(f'<span style="color:#5fd38d;font-weight:700">[✓ {tok}]</span>')
+                elif idx == self.active_beat:
                     crumbs.append(f'<span style="color:{accent};font-weight:700">[{tok}]</span>')
+                elif done:
+                    crumbs.append(f'<span style="color:#5fd38d">✓ {tok}</span>')
                 elif idx < self.active_beat:
                     crumbs.append(f'<span style="color:#6e6e7a">{tok}</span>')
                 else:
@@ -221,16 +232,21 @@ class Prompter(QWidget):
                 f'margin-top:0;margin-bottom:8px">{" · ".join(crumbs)}</p>'
             )
             beat = card.beats[self.active_beat]
+            check = (
+                '<span style="color:#5fd38d;font-weight:700">✓</span> '
+                if self.active_beat <= self.completed_beat
+                else ""
+            )
             if beat.label:
                 parts.append(
                     f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
-                    f'<span style="color:{accent};font-weight:700">{html.escape(beat.label)}:</span> '
+                    f'{check}<span style="color:{accent};font-weight:700">{html.escape(beat.label)}:</span> '
                     f'{html.escape(beat.text)}</p>'
                 )
             else:
                 parts.append(
                     f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
-                    f'{html.escape(beat.text)}</p>'
+                    f'{check}{html.escape(beat.text)}</p>'
                 )
             return "".join(parts)
         if card.tags:
@@ -239,19 +255,37 @@ class Prompter(QWidget):
                 f'<p style="color:#a8a8b8;font-size:{max(9, int(fs * 0.52))}pt;'
                 f'margin-top:0;margin-bottom:8px">{tags_txt}</p>'
             )
+        beat_idx = 0
         for line in card.body_lines:
             s = line.strip()
             if not s:
                 parts.append('<p style="margin:0">&nbsp;</p>')
                 continue
-            star = parse_star_line(s)
-            if star is not None:
-                label, body = star
-                parts.append(
-                    f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
-                    f'<span style="color:{accent};font-weight:700">{html.escape(label)}:</span> '
-                    f'{html.escape(body)}</p>'
-                )
+            beat = parse_beat_line(s)
+            if beat is not None:
+                done = beat_idx <= self.completed_beat
+                beat_idx += 1
+                if done:
+                    if beat.label:
+                        parts.append(
+                            f'<p style="color:#8e8e9c;margin-top:2px;margin-bottom:6px">'
+                            f'<span style="color:#5fd38d;font-weight:700">✓ {html.escape(beat.label)}:</span> '
+                            f'{html.escape(beat.text)}</p>'
+                        )
+                    else:
+                        parts.append(
+                            f'<p style="color:#8e8e9c;margin-top:2px;margin-bottom:6px">'
+                            f'<span style="color:#5fd38d;font-weight:700">✓</span> '
+                            f'{html.escape(beat.text)}</p>'
+                        )
+                elif beat.label:
+                    parts.append(
+                        f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
+                        f'<span style="color:{accent};font-weight:700">{html.escape(beat.label)}:</span> '
+                        f'{html.escape(beat.text)}</p>'
+                    )
+                else:
+                    parts.append(f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">{html.escape(s)}</p>')
             else:
                 parts.append(f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">{html.escape(s)}</p>')
         return "".join(parts)
@@ -270,6 +304,8 @@ class Prompter(QWidget):
         if self.interview_mode:
             self.words = []
             self.sections = []
+            self.clamp_beat()
+            self._sync_interview_tracker(reset_aligner=False)
             self.doc.setHtml(self._build_interview_html(accent, text_color))
             self.relayout()
             return
@@ -419,6 +455,29 @@ class Prompter(QWidget):
             and self.tracker.active
         )
 
+    def using_beat_tracking(self) -> bool:
+        return (
+            self.interview_mode
+            and bool(self.conf.get("voice"))
+            and self.conf.get("voice_mode") == "words"
+            and self.voice.stream is not None
+            and self.tracker is not None
+            and self.tracker.active
+        )
+
+    def _sync_interview_tracker(self, *, reset_aligner: bool = False) -> None:
+        if not self.interview_mode:
+            return
+        beats = self.current_card_beats()
+        if not reset_aligner and beats == self._tracked_beats:
+            return
+        self._tracked_beats = beats
+        if self.tracker is not None and self.tracker.active:
+            matcher = BeatMatcher(beats)
+            if not reset_aligner and self.completed_beat >= 0:
+                matcher.seek(self.completed_beat)
+            self.tracker.set_aligner(matcher)
+
     def target_offset_for_word(self, word_index: int) -> float:
         if not self.word_y or word_index < 0:
             return 0.0
@@ -447,7 +506,9 @@ class Prompter(QWidget):
             self._target_offset = 0.0
             self._following_word = False
             self.active_beat = 0
+            self.completed_beat = -1
             self._timer_start = time.monotonic()
+            self._sync_interview_tracker(reset_aligner=True)
             self.build_doc()
             self.wake()
             return
@@ -465,7 +526,12 @@ class Prompter(QWidget):
 
     def clamp_beat(self) -> None:
         beats = self.current_card_beats()
-        self.active_beat = max(0, min(len(beats) - 1, int(self.active_beat))) if beats else 0
+        if beats:
+            self.active_beat = max(0, min(len(beats) - 1, int(self.active_beat)))
+            self.completed_beat = max(-1, min(len(beats) - 1, int(self.completed_beat)))
+        else:
+            self.active_beat = 0
+            self.completed_beat = -1
 
     def answer_target_sec(self) -> int:
         return max(30, min(600, int(self.conf.get("interview_target_sec", 120))))
@@ -498,10 +564,17 @@ class Prompter(QWidget):
         beats = self.current_card_beats()
         if not beats:
             return
-        self.active_beat = max(0, min(len(beats) - 1, self.active_beat + int(step)))
+        old_beat = self.active_beat
+        new_beat = max(0, min(len(beats) - 1, self.active_beat + int(step)))
+        self.active_beat = new_beat
+        if new_beat != old_beat or step < 0:
+            self.completed_beat = new_beat - 1
+            if self.tracker is not None and self.tracker.active:
+                self.tracker.seek(self.completed_beat)
         self.offset = 0.0
         self._target_offset = 0.0
         self.build_doc()
+        self.beat_changed.emit()
         self.wake()
 
     def toggle_blank(self, blank: bool | None = None):
@@ -528,7 +601,9 @@ class Prompter(QWidget):
         self.countdown_end = 0.0
         if reset_timer:
             self.active_beat = 0
+            self.completed_beat = -1
             self._timer_start = time.monotonic()
+            self._sync_interview_tracker(reset_aligner=True)
         else:
             self.clamp_beat()
         self.build_doc()
@@ -545,7 +620,9 @@ class Prompter(QWidget):
         self._target_offset = 0.0
         self.countdown_end = 0.0
         self.active_beat = 0
+        self.completed_beat = -1
         self._timer_start = time.monotonic()
+        self._sync_interview_tracker(reset_aligner=True)
         self.build_doc()
         self.deck_position_changed.emit(self.deck.active_tab, self.deck.active_card)
         self.wake()
@@ -695,8 +772,28 @@ class Prompter(QWidget):
         if self.interview_mode:
             self._following_word = False
             self._target_offset = self.offset
-            if self.timer.interval() != FPS_IDLE:
-                self.timer.setInterval(FPS_IDLE)
+            beats = self.current_card_beats()
+            effective_paused = (
+                not bool(self.conf.get("voice"))
+                or self.conf.get("voice_mode") != "words"
+                or self.blanked
+                or not beats
+            )
+            if self.tracker is not None and self.tracker.active:
+                self.tracker.set_paused(effective_paused)
+            if self.using_beat_tracking() and not effective_paused:
+                bidx = min(self.tracker.word_index, len(beats) - 1)
+                if bidx > self.completed_beat:
+                    self.completed_beat = bidx
+                    self.active_beat = min(bidx + 1, len(beats) - 1)
+                    if self.interview_view() == "stepper":
+                        self.offset = 0.0
+                        self._target_offset = 0.0
+                    self.build_doc()
+                    self.beat_changed.emit()
+            interval = FPS_VOICE if self.using_beat_tracking() and not effective_paused else FPS_IDLE
+            if self.timer.interval() != interval:
+                self.timer.setInterval(interval)
             self.update()
             return
         effective_paused = (
@@ -791,6 +888,9 @@ class Prompter(QWidget):
                 self.step_beat(-1)
             elif k == K.Key_T:
                 self.reset_answer_timer()
+            elif k == K.Key_V:
+                self.conf["voice"] = not self.conf["voice"]
+                self.voice_toggled.emit()
             elif k == K.Key_Home:
                 self.restart()
             elif k == K.Key_Up:
@@ -1009,6 +1109,7 @@ class Prompter(QWidget):
             tab = self.deck.current_tab()
             tab_title = tab.title if tab is not None else ""
             cards = self.deck.cards_for(self.deck.active_tab, lang)
+            beats: tuple[InterviewBeat, ...] = ()
             if cards:
                 beats = cards[self.deck.active_card].beats if 0 <= self.deck.active_card < len(cards) else ()
                 if self.interview_view() == "stepper" and beats:
@@ -1029,6 +1130,12 @@ class Prompter(QWidget):
                     )
             else:
                 status = self._t("prompter.status_interview_empty", tab=tab_title)
+            if self.using_beat_tracking():
+                if beats:
+                    done = max(0, min(len(beats), self.completed_beat + 1))
+                    status += self._t("prompter.status_beats_voice", done=done, total=len(beats))
+                else:
+                    status += self._t("prompter.status_voice")
             p.drawText(QRectF(10, 4, w * 0.65, 16), Qt.AlignmentFlag.AlignLeft, status)
 
             elapsed = self.answer_elapsed()

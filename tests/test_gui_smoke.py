@@ -1691,3 +1691,282 @@ def test_mainwindow_star_builder_tag_matrix_and_remote_int02(qapp, tmp_path, mon
     w.stop_prompter()
     w.close()
     qapp.processEvents()
+
+
+def test_interview_prompter_voice_beat_tracking_hud_and_card_switch(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.interview import BeatMatcher, InterviewDeck, InterviewTab
+    from mirada.prompter import FPS_IDLE, FPS_VOICE, Prompter
+
+    class _FakeBeatTracker:
+        def __init__(self) -> None:
+            self.active = True
+            self.word_index = -1
+            self.paused_calls: list[bool] = []
+            self.seeks: list[int] = []
+            self.aligners: list[BeatMatcher] = []
+
+        def set_paused(self, paused: bool) -> None:
+            self.paused_calls.append(paused)
+
+        def seek(self, idx: int) -> None:
+            self.seeks.append(idx)
+            self.word_index = idx
+
+        def set_aligner(self, aligner: BeatMatcher) -> None:
+            self.aligners.append(aligner)
+            self.word_index = aligner.cursor
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(
+        language="en",
+        app_mode="interview",
+        interview_view="card",
+        voice=True,
+        voice_mode="words",
+        countdown=0,
+        notch_height=160,
+    )
+    deck = InterviewDeck(
+        tabs=[
+            InterviewTab(
+                "STAR",
+                "# Conflict [conflict]\n"
+                "S: Product wanted a rush launch.\n"
+                "T: Keep checkout reliable.\n"
+                "A: Shipped behind a feature flag.\n"
+                "R: Zero downtime.\n\n"
+                "# Prose Only [notes]\n"
+                "Paragraph with no structured beats.\n",
+            ),
+        ],
+        active_tab=0,
+        active_card=0,
+    )
+    voice = VoiceMeter()
+    voice.stream = object()
+    tracker = _FakeBeatTracker()
+    p = Prompter(conf, "", voice, tracker=tracker, deck=deck, active_tab=0, active_card=0)
+    beat_events = 0
+
+    def on_beat():
+        nonlocal beat_events
+        beat_events += 1
+
+    p.beat_changed.connect(on_beat)
+    assert p.using_beat_tracking() is True
+    assert p.completed_beat == -1
+    assert p.active_beat == 0
+    assert len(tracker.aligners) == 1
+    assert "✓" not in p.doc.toPlainText()
+
+    # Avance por voz marca S cubierto en vista completa y enfoca T.
+    tracker.word_index = 0
+    p.tick()
+    assert p.completed_beat == 0
+    assert p.active_beat == 1
+    assert beat_events == 1
+    assert p.timer.interval() == FPS_VOICE
+    assert "✓ S:" in p.doc.toPlainText()
+    assert not p.grab().isNull()
+
+    # En vista paso a paso, cubrir T avanza foco a A, reinicia offset y muestra ✓ en migas.
+    p.toggle_interview_view()
+    assert p.interview_view() == "stepper"
+    p.offset = 30.0
+    tracker.word_index = 1
+    p.tick()
+    assert p.completed_beat == 1
+    assert p.active_beat == 2
+    assert p.offset == 0.0
+    assert "✓ S" in p.doc.toPlainText() and "✓ T" in p.doc.toPlainText()
+    assert "Shipped behind a feature flag." in p.doc.toPlainText()
+    assert not p.grab().isNull()
+
+    # Retroceso manual desmarca el punto y sincroniza tracker.seek().
+    p.step_beat(-1)
+    assert p.active_beat == 1
+    assert p.completed_beat == 0
+    assert tracker.seeks[-1] == 0
+
+    # Ocultar con H pausa el tracker y pasa a FPS_IDLE; volver a mostrar reanuda.
+    p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_H, Qt.KeyboardModifier.NoModifier))
+    p.tick()
+    assert tracker.paused_calls[-1] is True
+    assert p.timer.interval() == FPS_IDLE
+    p.toggle_blank(False)
+    p.tick()
+    assert tracker.paused_calls[-1] is False
+    assert p.timer.interval() == FPS_VOICE
+
+    # Cambiar a tarjeta sin puntos reemplaza el BeatMatcher, limpia ✓ y pausa ASR.
+    aligners_before = len(tracker.aligners)
+    p.select_card(1)
+    assert len(tracker.aligners) == aligners_before + 1
+    assert len(tracker.aligners[-1].beats) == 0
+    assert p.completed_beat == -1
+    p.tick()
+    assert tracker.paused_calls[-1] is True
+
+    p.close()
+    qapp.processEvents()
+
+
+def test_mainwindow_interview_voice_beat_lifecycle_fallback_and_remote(qapp, tmp_path, monkeypatch):
+    import time
+
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from mirada import app as app_mod
+    from mirada.interview import BeatMatcher
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    w = app_mod.MainWindow()
+    w.conf.update(
+        language="en",
+        app_mode="interview",
+        voice=True,
+        voice_mode="words",
+        speech_lang="en",
+        remote=True,
+        remote_port=0,
+    )
+    w.apply_language()
+    w.apply_app_mode()
+    w.apply_remote()
+    w.deck_tabs.setCurrentIndex(1)  # STAR Stories (4 beats por tarjeta)
+
+    voice_events: list[str] = []
+
+    def fake_voice_start(device=""):
+        voice_events.append(f"start:{device}")
+        w.voice.stream = object()
+        w.voice.error = ""
+        return True
+
+    def fake_voice_stop():
+        voice_events.append("stop")
+        w.voice.stream = None
+
+    monkeypatch.setattr(w.voice, "start", fake_voice_start)
+    monkeypatch.setattr(w.voice, "stop", fake_voice_stop)
+
+    tracker_starts: list[tuple[str, BeatMatcher]] = []
+    tracker_swaps: list[BeatMatcher] = []
+    tracker_seeks: list[int] = []
+    succeed = False
+
+    def fake_start(script_text: str, lang: str, *, aligner=None, recognizer_factory=None) -> bool:
+        assert isinstance(aligner, BeatMatcher)
+        tracker_starts.append((lang, aligner))
+        if not succeed:
+            w.word_tracker.active = False
+            w.word_tracker.lang = ""
+            w.word_tracker.error_code = "no_model"
+            w.word_tracker.error = "missing en"
+            return False
+        w.word_tracker.active = True
+        w.word_tracker.lang = lang
+        w.word_tracker.word_index = aligner.cursor
+        w.word_tracker.error_code = ""
+        w.word_tracker.error = ""
+        return True
+
+    def fake_stop():
+        w.word_tracker.active = False
+        w.word_tracker.lang = ""
+
+    def fake_set_aligner(aligner: BeatMatcher):
+        tracker_swaps.append(aligner)
+        w.word_tracker.word_index = aligner.cursor
+
+    def fake_seek(idx: int):
+        tracker_seeks.append(idx)
+        w.word_tracker.word_index = idx
+
+    monkeypatch.setattr(w.word_tracker, "start", fake_start)
+    monkeypatch.setattr(w.word_tracker, "stop", fake_stop)
+    monkeypatch.setattr(w.word_tracker, "set_aligner", fake_set_aligner)
+    monkeypatch.setattr(w.word_tracker, "seek", fake_seek)
+
+    # 1. Sin modelo instalado: cae limpiamente a modo manual, detiene el mic y avisa en la barra de estado.
+    w.start_prompter()
+    assert w.prompter is not None and w.prompter.interview_mode is True
+    assert w.prompter.using_beat_tracking() is False
+    assert w.voice.stream is None
+    assert w.voice._audio_sink is None
+    assert "Voice beat tracking unavailable" in w.status.currentMessage()
+    assert w.remote.state["voice_beats"] is False
+    w.stop_prompter()
+    qapp.processEvents()
+
+    # 2. Con motor y modelo disponibles: arranca con BeatMatcher, conecta sumidero y publica estado remoto.
+    succeed = True
+    tracker_starts.clear()
+    tracker_swaps.clear()
+    w.start_prompter()
+    assert len(tracker_starts) == 1 and tracker_starts[0][0] == "en"
+    assert len(tracker_starts[0][1].beats) == 4
+    assert w.voice._audio_sink == w.word_tracker.push_audio
+    assert w.prompter.using_beat_tracking() is True
+    assert w.remote.state["voice_beats"] is True
+    assert w.remote.state["completed_beat"] == -1
+    assert [b["label"] for b in w.remote.state["beats"]] == ["S", "T", "A", "R"]
+
+    # 3. Al detectar un punto por voz, HUD y remoto reflejan el check-off al instante.
+    w.word_tracker.word_index = 1
+    w.prompter.tick()
+    assert w.prompter.completed_beat == 1
+    assert w.prompter.active_beat == 2
+    assert w.remote.state["completed_beat"] == 1
+    assert w.remote.state["active_beat"] == 2
+
+    # 4. Tecla V desactiva y vuelve a activar voz preservando los puntos ya cubiertos.
+    w.prompter.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert w.conf["voice"] is False
+    assert w.word_tracker.active is False
+    assert w.voice._audio_sink is None
+    assert w.remote.state["voice_beats"] is False
+    assert w.prompter.completed_beat == 1
+
+    tracker_seeks.clear()
+    w.prompter.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_V, Qt.KeyboardModifier.NoModifier))
+    assert w.conf["voice"] is True
+    assert w.word_tracker.active is True
+    assert tracker_seeks == [1]
+    assert w.remote.state["voice_beats"] is True
+
+    # 5. Cambiar de tarjeta vía remoto intercambia BeatMatcher sin recargar ni llamar start() de nuevo.
+    starts_before_switch = len(tracker_starts)
+    swaps_before_switch = len(tracker_swaps)
+    w.on_remote("card", 1)
+    assert len(tracker_starts) == starts_before_switch
+    assert len(tracker_swaps) == swaps_before_switch + 1
+    assert w.prompter.completed_beat == -1
+    assert w.remote.state["completed_beat"] == -1
+
+    # 6. Ajustes en vivo: cambiar parámetro no relacionado preserva temporizador y tracker; pasar a volume apaga voz.
+    w.prompter._timer_start = time.monotonic() - 25.0
+    monkeypatch.setattr(app_mod.SettingsDialog, "exec", lambda self: 1)
+    monkeypatch.setattr(app_mod.SettingsDialog, "apply", lambda self: self.conf.update(interview_target_sec=150))
+    starts_before_settings = len(tracker_starts)
+    w.open_settings()
+    assert len(tracker_starts) == starts_before_settings
+    assert w.prompter.answer_elapsed() >= 24.0
+
+    monkeypatch.setattr(app_mod.SettingsDialog, "apply", lambda self: self.conf.update(voice_mode="volume"))
+    w.open_settings()
+    assert w.word_tracker.active is False
+    assert w.voice.stream is None
+    assert w.remote.state["voice_beats"] is False
+
+    w.conf["remote"] = False
+    w.stop_prompter()
+    w.close()
+    qapp.processEvents()

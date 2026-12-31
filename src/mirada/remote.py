@@ -36,6 +36,10 @@ button.active{background:#ff7a59;color:#111;font-weight:700}
 #pacing{font-size:15px;margin:0 0 10px;color:#bbb}
 #pacing.warn{color:#ffb347;font-weight:700}
 #pacing.over{color:#ff5555;font-weight:700}
+#beats{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.beat{padding:4px 10px;border-radius:12px;font-size:14px;background:#202026;color:#a8a8b8}
+.beat.active{background:#ff7a59;color:#111;font-weight:700}
+.beat.done{background:#1b3a29;color:#5fd38d;font-weight:700}
 #q{width:100%;box-sizing:border-box;min-height:46px;padding:0 14px;margin-bottom:10px;border:1px solid #3a3a3a;border-radius:12px;background:#1b1b1b;color:#eee;font-size:16px}
 .tags{display:block;font-size:13px;opacity:.75;margin-top:3px}
 #st{color:#999;margin:8px 0 14px;font-size:15px}
@@ -56,6 +60,7 @@ button.active{background:#ff7a59;color:#111;font-weight:700}
 <div id="tabs"></div>
 <div id="tags"></div>
 <input id="q" type="search" placeholder="$search_placeholder" oninput="renderCards()">
+<div id="beats"></div>
 <div class="row" id="beatrow"><button onclick="c('beat_prev')">$beat_prev</button><button onclick="c('beat_next')">$beat_next</button></div>
 <div class="row"><button onclick="c('prev')">$prev_card</button><button onclick="c('next')">$next_card</button></div>
 <div class="row"><button onclick="c('back')">$back</button><button onclick="c('fwd')">$fwd</button></div>
@@ -115,10 +120,17 @@ document.getElementById('st').textContent=(s.open?(s.hidden?$st_hidden:$st_visib
 const hb=document.getElementById('hidebtn');hb.textContent=s.hidden?$show_js:$hide_js;hb.className=s.hidden?'':'main';
 const pc=document.getElementById('pacing');
 const tTxt=fmt(s.timer_elapsed||0)+' / '+fmt(s.timer_target||120);
-const bTxt=(s.beat_count>0)?(' · '+$st_beat+((s.active_beat||0)+1)+'/'+s.beat_count):'';
-pc.textContent=tTxt+bTxt;
+const doneBeat=s.completed_beat==null?-1:s.completed_beat;
+const doneCount=Math.max(0,Math.min(s.beat_count||0,doneBeat+1));
+const bTxt=(s.beat_count>0)?(' · '+$st_beat+((s.active_beat||0)+1)+'/'+s.beat_count+(doneCount>0?' (✓ '+doneCount+'/'+s.beat_count+')':'')):'';
+const vTxt=s.voice_beats?(' · '+$st_voice_beats):'';
+pc.textContent=tTxt+bTxt+vTxt;
 const z=(s.timer_zone==='over'||s.timer_zone==='warn')?s.timer_zone:'ok';
 pc.className='pacing '+z;
+const bd=document.getElementById('beats');bd.innerHTML='';
+const beats=s.beats||[];
+bd.style.display=beats.length?'flex':'none';
+beats.forEach((beat,i)=>{const sp=document.createElement('span');const done=i<=doneBeat;const lbl=beat.label||String(i+1);sp.className='beat'+(done?' done':(i===(s.active_beat||0)?' active':''));sp.textContent=(done?'✓ ':'')+lbl;bd.appendChild(sp)});
 document.getElementById('beatrow').style.display=(s.beat_count>0)?'flex':'none';
 const td=document.getElementById('tabs');td.innerHTML='';
 (s.tabs||[]).forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;if(i===s.active_tab&&!activeTag)b.className='active';b.onclick=()=>{activeTag='';c('tab',i)};td.appendChild(b)});
@@ -152,6 +164,7 @@ def remote_page(lang: str = "es") -> str:
         beat_prev=html.escape(tr(lang, "remote.beat_prev")),
         beat_next=html.escape(tr(lang, "remote.beat_next")),
         st_beat=json.dumps(tr(lang, "remote.st_beat")),
+        st_voice_beats=json.dumps(tr(lang, "remote.st_voice_beats")),
         prev_card=html.escape(tr(lang, "remote.prev_card")),
         next_card=html.escape(tr(lang, "remote.next_card")),
         search_placeholder=html.escape(tr(lang, "remote.search_placeholder")),
@@ -256,7 +269,10 @@ class RemoteBridge(QObject):
             "all_cards": [],
             "interview_view": "card",
             "active_beat": 0,
+            "completed_beat": -1,
             "beat_count": 0,
+            "beats": [],
+            "voice_beats": False,
             "timer_elapsed": 0,
             "timer_target": 120,
             "timer_zone": "ok",

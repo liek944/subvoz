@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .aligner import normalize_word, word_similarity
 from .config import interview_deck_file
 from .i18n import tr
 
@@ -14,6 +16,20 @@ DECK_VERSION = 1
 
 _HEADING_TAGS_RE = re.compile(r"\[([^\[\]]+)\]\s*$")
 _BULLET_RE = re.compile(r"^[-*•]\s+(.*)$")
+_BEAT_TOKEN_RE = re.compile(r"[^\s\-–—]+")
+_ANCHOR_SIM = 0.75
+_STOPWORDS: frozenset[str] = frozenset({
+    "that", "this", "with", "from", "have", "were", "been", "will", "would",
+    "could", "should", "they", "them", "their", "there", "then", "than",
+    "when", "what", "which", "where", "while", "into", "over", "under",
+    "about", "after", "before", "also", "just", "more", "most", "some",
+    "such", "very", "only", "your", "because", "through",
+    "para", "como", "pero", "este", "esta", "estos", "estas", "todo", "toda",
+    "todos", "todas", "unos", "unas", "sobre", "entre", "desde", "hasta",
+    "cuando", "donde", "quien", "cual", "porque", "aunque", "tambien", "solo",
+    "cada", "otro", "otra", "otros", "otras", "algo", "nada", "tiene",
+    "tienen", "hacer", "hizo", "estaba", "fueron",
+})
 _STAR_LINE_RE = re.compile(
     r"^(?:[-*•]\s+)?\*{0,2}"
     r"(s|situation|situaci[oó]n|t|task|tarea|a|action|acci[oó]n|r|result|resultado)"
@@ -153,22 +169,135 @@ def _trim_blank_edges(lines: list[str]) -> tuple[str, ...]:
     return tuple(lines[start:end])
 
 
+def parse_beat_line(line: str) -> InterviewBeat | None:
+    """Detecta una línea de punto (STAR o viñeta) y devuelve `InterviewBeat`."""
+    s = line.strip()
+    if not s:
+        return None
+    star = parse_star_line(s)
+    if star is not None:
+        return InterviewBeat(label=star[0], text=star[1])
+    bm = _BULLET_RE.match(s)
+    if bm:
+        txt = bm.group(1).strip()
+        if txt:
+            return InterviewBeat(label="", text=txt)
+    return None
+
+
 def _extract_beats(body_lines: tuple[str, ...]) -> tuple[InterviewBeat, ...]:
     beats: list[InterviewBeat] = []
     for line in body_lines:
-        s = line.strip()
-        if not s:
-            continue
-        star = parse_star_line(s)
-        if star is not None:
-            beats.append(InterviewBeat(label=star[0], text=star[1]))
-            continue
-        bm = _BULLET_RE.match(s)
-        if bm:
-            txt = bm.group(1).strip()
-            if txt:
-                beats.append(InterviewBeat(label="", text=txt))
+        beat = parse_beat_line(line)
+        if beat is not None:
+            beats.append(beat)
     return tuple(beats)
+
+
+def beat_anchors(text: str) -> tuple[str, ...]:
+    """Extrae términos ancla normalizados de un punto para seguimiento por voz."""
+    tokens = [norm for m in _BEAT_TOKEN_RE.finditer(text) if (norm := normalize_word(m.group(0)))]
+    anchors: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        has_digit = any(ch.isdigit() for ch in tok)
+        if ((len(tok) >= 4 and tok not in _STOPWORDS) or (has_digit and len(tok) >= 2)) and tok not in seen:
+            seen.add(tok)
+            anchors.append(tok)
+    if anchors:
+        return tuple(anchors)
+    for tok in tokens:
+        if len(tok) >= 2 and tok not in seen:
+            seen.add(tok)
+            anchors.append(tok)
+    if anchors:
+        return tuple(anchors)
+    return tuple(dict.fromkeys(tokens))
+
+
+def _anchor_matches(spoken: str, anchor: str) -> bool:
+    if spoken == anchor:
+        return True
+    if len(anchor) <= 3 or any(ch.isdigit() for ch in anchor):
+        return False
+    if word_similarity(spoken, anchor) >= _ANCHOR_SIM:
+        return True
+    return min(len(spoken), len(anchor)) >= 5 and spoken[:5] == anchor[:5] and abs(len(spoken) - len(anchor)) <= 4
+
+
+class BeatMatcher:
+    """Alineador monótono de puntos de tarjeta tolerante a paráfrasis (sin Qt)."""
+
+    def __init__(self, beats: Sequence[InterviewBeat], lookahead: int = 4) -> None:
+        self.beats = tuple(beats)
+        self.anchors: tuple[tuple[str, ...], ...] = tuple(beat_anchors(b.text) for b in self.beats)
+        self.lookahead = max(1, int(lookahead))
+        self.cursor = -1
+        self._utt_tokens: list[str] = []
+        self._hits: list[set[int]] = [set() for _ in self.beats]
+
+    def _needed_hits(self, idx: int) -> int | None:
+        n = len(self.anchors[idx])
+        if n == 0:
+            return None
+        if idx == self.cursor + 1:
+            return 1 if n == 1 else 2
+        if n < 2:
+            return None
+        return max(2, min(3, n))
+
+    def feed_partial(self, text: str) -> int | None:
+        """Procesa un parcial acumulado del ASR y devuelve el nuevo cursor si cubrió algún punto."""
+        tokens = [norm for m in _BEAT_TOKEN_RE.finditer(text) if (norm := normalize_word(m.group(0)))]
+        prev = self._utt_tokens
+        common = 0
+        limit = min(len(prev), len(tokens))
+        while common < limit and prev[common] == tokens[common]:
+            common += 1
+        self._utt_tokens = tokens
+
+        if not self.beats or self.cursor >= len(self.beats) - 1:
+            return None
+
+        start_cursor = self.cursor
+        for tok in tokens[common:]:
+            if self.cursor >= len(self.beats) - 1:
+                break
+            upper = min(len(self.beats), self.cursor + 1 + self.lookahead)
+            for idx in range(self.cursor + 1, upper):
+                hits = self._hits[idx]
+                for ai, anchor in enumerate(self.anchors[idx]):
+                    if ai not in hits and _anchor_matches(tok, anchor):
+                        hits.add(ai)
+                        break
+                needed = self._needed_hits(idx)
+                if needed is not None and len(hits) >= needed:
+                    self.cursor = idx
+                    for h in self._hits:
+                        h.clear()
+                    break
+        return self.cursor if self.cursor != start_cursor else None
+
+    def reset_utterance(self) -> None:
+        """Limpia el prefijo de la locución y aciertos de salto, preservando el punto siguiente."""
+        self._utt_tokens = []
+        next_idx = self.cursor + 1
+        for idx, hits in enumerate(self._hits):
+            if idx != next_idx:
+                hits.clear()
+
+    def commit_endpoint(self, text: str) -> int | None:
+        """Evalúa el texto final de una locución y limpia el prefijo de frase."""
+        result = self.feed_partial(text)
+        self.reset_utterance()
+        return result
+
+    def seek(self, beat_index: int) -> None:
+        """Ajusta manualmente el último punto cubierto ([-1, len-1]) y limpia aciertos pendientes."""
+        self.cursor = max(-1, min(len(self.beats) - 1, int(beat_index)))
+        self._utt_tokens = []
+        for h in self._hits:
+            h.clear()
 
 
 def parse_cards(content: str, lang: str = "es") -> list[InterviewCard]:
@@ -508,6 +637,7 @@ def deck_remote_state(deck: InterviewDeck, lang: str = "es") -> dict:
             }
         )
     cur_card = cards[deck.active_card] if cards else None
+    cur_beats = cur_card.beats if cur_card is not None else ()
     return {
         "tabs": [t.title for t in deck.tabs],
         "active_tab": deck.active_tab,
@@ -515,5 +645,6 @@ def deck_remote_state(deck: InterviewDeck, lang: str = "es") -> dict:
         "active_card": deck.active_card,
         "tags": sorted(tag_set),
         "all_cards": all_cards,
-        "beat_count": len(cur_card.beats) if cur_card is not None else 0,
+        "beat_count": len(cur_beats),
+        "beats": [{"label": b.label, "text": b.text} for b in cur_beats],
     }

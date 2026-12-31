@@ -14,7 +14,7 @@
 - **Floating mode:** a window you can move and resize.
 - **Voice tracking:** scrolls only while you speak — by volume (default) or offline word recognition (`sherpa-onnx`), never sending audio anywhere.
 - **Sections:** lines starting with `#` become sections you can jump to.
-- **Interview Mode (dual-mode):** switch between *Teleprompter* and *Interview* in the toolbar or Settings for multi-tab isolated cue-cards (STAR `S:`/`T:`/`A:`/`R:` story builder, cross-tab `[tag]` competency filter, full-card or beat-stepper `S` view, answer pacing timer with 75%/100% cues), instant stealth hide (`H`), and phone remote with tabs, cross-tab tag chips, and beat stepping.
+- **Interview Mode (dual-mode):** switch between *Teleprompter* and *Interview* in the toolbar or Settings for multi-tab isolated cue-cards (STAR `S:`/`T:`/`A:`/`R:` story builder, cross-tab `[tag]` competency filter, full-card or beat-stepper `S` view, answer pacing timer with 75%/100% cues, optional offline voice beat check-off `V` with `sherpa-onnx`), instant stealth hide (`H`), and phone remote with tabs, cross-tab tag chips, live beat check-offs, and beat stepping.
 - **Remote control** from your phone on the same Wi-Fi (optional, off by default).
 - **Language:** Spanish and English interface (configurable in **Settings**).
 - Mirror mode, countdown, text color and size, background opacity.

@@ -38,6 +38,8 @@ from .config import APP, APP_MODES, load_conf, parse_sections, reading_minutes, 
 from .emoji import ensure_emoji_font
 from .i18n import tr
 from .interview import (
+    BeatMatcher,
+    InterviewBeat,
     InterviewTab,
     TagMatch,
     all_deck_cards,
@@ -712,11 +714,13 @@ class MainWindow(QMainWindow):
     # ---------- prompter ----------
     def _configure_audio_tracking(
         self,
-        script_text: str,
+        script_text: str = "",
         *,
+        beats: tuple[InterviewBeat, ...] | None = None,
         prev_device: str | None = None,
     ) -> None:
-        if not self.conf["voice"]:
+        interview = beats is not None
+        if not self.conf["voice"] or (interview and self.conf["voice_mode"] != "words"):
             self.voice.set_audio_sink(None)
             self.word_tracker.stop()
             self.voice.stop()
@@ -728,7 +732,8 @@ class MainWindow(QMainWindow):
         if need_mic and not self.voice.start(self.conf["input_device"]):
             self.voice.set_audio_sink(None)
             self.word_tracker.stop()
-            self.status.showMessage(self._t("status.no_mic", err=self.voice.error), 8000)
+            key = "status.beats_fallback" if interview else "status.no_mic"
+            self.status.showMessage(self._t(key, err=self.voice.error), 8000)
             return
 
         if self.conf["voice_mode"] != "words":
@@ -742,10 +747,17 @@ class MainWindow(QMainWindow):
             return
 
         self.voice.set_audio_sink(None)
-        if self.word_tracker.start(script_text, lang):
+        started = (
+            self.word_tracker.start("", lang, aligner=BeatMatcher(beats))
+            if interview
+            else self.word_tracker.start(script_text, lang)
+        )
+        if started:
             self.voice.set_audio_sink(self.word_tracker.push_audio)
             return
 
+        if interview:
+            self.voice.stop()
         code = self.word_tracker.error_code
         if code == "no_engine":
             err = self._t("settings.model_no_engine")
@@ -754,26 +766,29 @@ class MainWindow(QMainWindow):
             err = self._t("settings.model_missing", name=spec.name if spec else lang)
         else:
             err = self.word_tracker.error or code or "error"
-        self.status.showMessage(self._t("status.words_fallback", err=err), 8000)
+        fallback_key = "status.beats_fallback" if interview else "status.words_fallback"
+        self.status.showMessage(self._t(fallback_key, err=err), 8000)
 
     def start_prompter(self):
         self.stop_prompter()
         self.save_internal()
         if self._app_mode() == "interview":
-            self.voice.set_audio_sink(None)
-            self.word_tracker.stop()
-            self.voice.stop()
             deck = self._sync_deck_from_editors()
+            cur_card = deck.current_card(self._lang())
+            beats = cur_card.beats if cur_card is not None else ()
+            self._configure_audio_tracking(beats=beats)
             self.prompter = Prompter(
                 self.conf,
                 "",
                 self.voice,
-                tracker=None,
+                tracker=self.word_tracker,
                 deck=deck,
                 active_tab=deck.active_tab,
                 active_card=deck.active_card,
             )
             self.prompter.deck_position_changed.connect(self._on_prompter_deck_position)
+            self.prompter.voice_toggled.connect(self._on_prompter_voice_toggled)
+            self.prompter.beat_changed.connect(self._on_prompter_beat_changed)
         else:
             self.voice.set_sensitivity(self.conf["sensitivity"])
             script_text = self.editor.toPlainText()
@@ -802,8 +817,22 @@ class MainWindow(QMainWindow):
             self.push_state()
         self.update_status()
 
+    def _on_prompter_beat_changed(self) -> None:
+        if self.remote.server is not None:
+            self.push_state()
+
     def _on_prompter_voice_toggled(self):
         if self.prompter is None:
+            return
+        if self.prompter.interview_mode:
+            self._configure_audio_tracking(
+                beats=self.prompter.current_card_beats(),
+                prev_device=self.conf["input_device"],
+            )
+            if self.word_tracker.active and self.prompter.completed_beat >= 0:
+                self.word_tracker.seek(self.prompter.completed_beat)
+            if self.remote.server is not None:
+                self.push_state()
             return
         self._configure_audio_tracking(
             self.prompter.text,
@@ -879,7 +908,10 @@ class MainWindow(QMainWindow):
             "all_cards": [],
             "interview_view": self.conf.get("interview_view", "card"),
             "active_beat": 0,
+            "completed_beat": -1,
             "beat_count": 0,
+            "beats": [],
+            "voice_beats": False,
             "timer_elapsed": 0,
             "timer_target": int(self.conf.get("interview_target_sec", 120)),
             "timer_zone": "ok",
@@ -889,7 +921,9 @@ class MainWindow(QMainWindow):
             if p is not None and p.interview_mode:
                 elapsed = int(p.answer_elapsed())
                 state["active_beat"] = p.active_beat
+                state["completed_beat"] = p.completed_beat
                 state["beat_count"] = len(p.current_card_beats())
+                state["voice_beats"] = p.using_beat_tracking()
                 state["timer_elapsed"] = elapsed
                 state["timer_zone"] = p.answer_timer_zone(elapsed)
         self.remote.state = state
@@ -919,6 +953,19 @@ class MainWindow(QMainWindow):
                         reset_timer=False,
                     )
                     self.prompter.apply_mode()
+                    new_lang = resolve_speech_lang(self.conf["speech_lang"], self._lang())
+                    already_tracking_same = (
+                        self.conf["voice"]
+                        and self.conf["voice_mode"] == "words"
+                        and self.word_tracker.active
+                        and self.word_tracker.lang == new_lang
+                    )
+                    self._configure_audio_tracking(
+                        beats=self.prompter.current_card_beats(),
+                        prev_device=old_device,
+                    )
+                    if not already_tracking_same and self.word_tracker.active and self.prompter.completed_beat >= 0:
+                        self.word_tracker.seek(self.prompter.completed_beat)
                     self.prompter.wake()
                     if self.remote.server is not None:
                         self.push_state()

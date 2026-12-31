@@ -197,3 +197,33 @@ def test_interview_int02_remote_commands_tags_beats_and_timer(bridge):
     bridge.lang = "en"
     page_en = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
     assert "↺ Timer" in page_en and "⏮ Beat" in page_en and "Beat ⏭" in page_en
+
+
+def test_interview_int03_remote_beat_checkoff_state_and_page(bridge):
+    bridge.state.update(
+        app_mode="interview",
+        active_beat=2,
+        completed_beat=1,
+        beat_count=4,
+        beats=[
+            {"label": "S", "text": "Context"},
+            {"label": "T", "text": "Goal"},
+            {"label": "A", "text": "Action"},
+            {"label": "R", "text": "Result"},
+        ],
+        voice_beats=True,
+    )
+    state = json.loads(_req(f"{bridge.base}/api/state?t={TOKEN}").read())
+    assert state["completed_beat"] == 1
+    assert state["voice_beats"] is True
+    assert [b["label"] for b in state["beats"]] == ["S", "T", "A", "R"]
+
+    page_es = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert 'id="beats"' in page_es
+    assert "completed_beat" in page_es and "voice_beats" in page_es
+    assert "sp.textContent=" in page_es
+    assert json.dumps("voz") in page_es
+
+    bridge.lang = "en"
+    page_en = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert json.dumps("voice") in page_en

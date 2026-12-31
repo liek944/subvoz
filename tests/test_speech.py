@@ -405,3 +405,61 @@ def test_word_tracker_skips_unchanged_partials_until_endpoint(monkeypatch, tmp_p
     wt.push_audio(("alpha", False), 16000)
     _wait_until(lambda: wt.word_index == 1)
     wt.shutdown()
+
+
+def test_word_tracker_beat_matcher_live_swap_reuses_recognizer_and_resets_stream(monkeypatch, tmp_path):
+    from mirada.interview import BeatMatcher, InterviewBeat
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    created: list[_FakeRecognizer] = []
+
+    def factory(spec: ModelSpec, path: Path) -> _FakeRecognizer:
+        rec = _FakeRecognizer(spec, path)
+        created.append(rec)
+        return rec
+
+    card1_beats = (
+        InterviewBeat("S", "Product requested a partner integration without load testing."),
+        InterviewBeat("R", "Shipped on time with zero downtime."),
+    )
+    card2_beats = (
+        InterviewBeat("S", "Traffic spike tripled payment latency on Friday."),
+        InterviewBeat("R", "Recovered in nine minutes and added alerts."),
+    )
+
+    wt = WordTracker()
+    main_tid = threading.get_ident()
+    assert wt.start("", "en", aligner=BeatMatcher(card1_beats), recognizer_factory=factory) is True
+    assert len(created) == 1
+    rec = created[0]
+
+    wt.push_audio(("product asked for a partner integration", False), 16000)
+    _wait_until(lambda: wt.word_index == 0)
+
+    # Cambiar de tarjeta durante una decodificación en curso descarta el resultado viejo y resetea el stream.
+    gate = threading.Event()
+    rec.decode_gate = gate
+    rec.block_on_text = "shipped with zero downtime"
+    rec.in_decode.clear()
+    wt.push_audio(("shipped with zero downtime", False), 16000)
+    assert rec.in_decode.wait(timeout=2.0)
+
+    resets_before = sum(1 for ev, _tid in rec.events if ev == "reset")
+    events_before = len(rec.events)
+    wt.set_aligner(BeatMatcher(card2_beats))
+    assert wt.word_index == -1
+    assert len(created) == 1  # sin recargar reconocedor
+
+    gate.set()
+    rec.block_on_text = None
+
+    wt.push_audio(("a traffic spike tripled payment latency", False), 16000)
+    _wait_until(lambda: wt.word_index == 0)
+    assert sum(1 for ev, _tid in rec.events if ev == "reset") > resets_before
+    events_after = rec.events[events_before:]
+    reset_pos = [i for i, (ev, _tid) in enumerate(events_after) if ev == "reset"]
+    accept_pos = [i for i, (ev, _tid) in enumerate(events_after) if ev == "accept_waveform"]
+    assert reset_pos and accept_pos and reset_pos[0] < accept_pos[0]
+    assert all(tid != main_tid for _ev, tid in rec.events)
+
+    wt.shutdown()

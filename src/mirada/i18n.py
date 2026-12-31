@@ -70,6 +70,7 @@ Atajos en modo Entrevista:
   S              alternar vista tarjeta / paso a paso
   Espacio        siguiente punto (Shift+Espacio: anterior)
   T              reiniciar temporizador de respuesta
+  V              activar / desactivar seguimiento de puntos por voz
   H              ocultar / mostrar el notch al instante
   Rueda          desplazar tarjetas largas"""
 
@@ -82,6 +83,7 @@ Interview mode shortcuts:
   S              toggle full card / beat stepper view
   Space          next beat (Shift+Space: previous)
   T              reset answer timer
+  V              toggle voice beat tracking
   H              instantly hide / show notch
   Mouse wheel    scroll tall cards"""
 
@@ -140,6 +142,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "status.words_fallback": (
         "Seguimiento por palabras no disponible, avance por volumen: {err}",
         "Word tracking unavailable, falling back to volume: {err}",
+    ),
+    "status.beats_fallback": (
+        "Seguimiento de puntos por voz no disponible, modo manual: {err}",
+        "Voice beat tracking unavailable, using manual mode: {err}",
     ),
     "status.summary": (
         "{words} palabras · ~{mins:.1f} min a 140 ppm · {n} secciones",
@@ -282,6 +288,7 @@ TEXTS: dict[str, tuple[str, str]] = {
         "{tab} · {card}/{total} · {beat}/{beats}",
     ),
     "prompter.status_interview_empty": ("{tab} · 0/0", "{tab} · 0/0"),
+    "prompter.status_beats_voice": (" · voz {done}/{total}", " · voice {done}/{total}"),
     "interview.tab_default": ("Pestaña {n}", "Tab {n}"),
     "interview.card_default": ("Tarjeta {n}", "Card {n}"),
     "interview.editor_placeholder": (
@@ -345,6 +352,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "remote.beat_prev": ("⏮ Punto", "⏮ Beat"),
     "remote.beat_next": ("Punto ⏭", "Beat ⏭"),
     "remote.st_beat": ("Punto ", "Beat "),
+    "remote.st_voice_beats": ("voz", "voice"),
     "remote.prev_card": ("⏮ Tarjeta", "⏮ Card"),
     "remote.next_card": ("Tarjeta ⏭", "Card ⏭"),
     "remote.search_placeholder": ("Filtrar por título o etiqueta…", "Filter by title or tag…"),
