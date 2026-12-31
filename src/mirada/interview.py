@@ -54,6 +54,16 @@ class InterviewCard:
     line_index: int
 
 
+@dataclass(frozen=True)
+class TagMatch:
+    tab_index: int
+    card_index: int
+    tab_title: str
+    card_title: str
+    tags: tuple[str, ...]
+    line_index: int = 0
+
+
 @dataclass
 class InterviewTab:
     title: str
@@ -109,20 +119,28 @@ def parse_star_line(line: str) -> tuple[str, str] | None:
     return (label, m.group(2).strip())
 
 
-def _parse_heading(raw: str, card_num: int, lang: str) -> tuple[str, tuple[str, ...]]:
-    text = raw.lstrip("#").strip()
+def normalize_tags(raw: str | list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Normaliza etiquetas a minúsculas únicas preservando el orden."""
+    parts = re.split(r"[,;]", raw) if isinstance(raw, str) else raw
     tags: list[str] = []
     seen: set[str] = set()
+    for part in parts:
+        tag = str(part).strip().lower()
+        if tag and tag not in seen:
+            seen.add(tag)
+            tags.append(tag)
+    return tuple(tags)
+
+
+def _parse_heading(raw: str, card_num: int, lang: str) -> tuple[str, tuple[str, ...]]:
+    text = raw.lstrip("#").strip()
+    tags: tuple[str, ...] = ()
     m = _HEADING_TAGS_RE.search(text)
     if m:
         text = text[:m.start()].strip()
-        for part in re.split(r"[,;]", m.group(1)):
-            tag = part.strip().lower()
-            if tag and tag not in seen:
-                seen.add(tag)
-                tags.append(tag)
+        tags = normalize_tags(m.group(1))
     title = text or tr(lang, "interview.card_default", n=card_num)
-    return title, tuple(tags)
+    return title, tags
 
 
 def _trim_blank_edges(lines: list[str]) -> tuple[str, ...]:
@@ -386,13 +404,116 @@ def save_deck(deck: InterviewDeck, path: Path | None = None) -> None:
     tmp.replace(target)
 
 
+def format_star_card(
+    title: str,
+    tags: str | list[str] | tuple[str, ...] = (),
+    *,
+    situation: str = "",
+    task: str = "",
+    action: str = "",
+    result: str = "",
+    lang: str = "es",
+) -> str:
+    """Construye una tarjeta STAR en Markdown lista para insertar en una pestaña."""
+    clean_title = title.strip() or tr(lang, "interview.star_default_title")
+    clean_tags = normalize_tags(tags)
+    heading = f"# {clean_title} [{', '.join(clean_tags)}]" if clean_tags else f"# {clean_title}"
+    s_txt = situation.strip() or tr(lang, "interview.star_ph_s")
+    t_txt = task.strip() or tr(lang, "interview.star_ph_t")
+    a_txt = action.strip() or tr(lang, "interview.star_ph_a")
+    r_txt = result.strip() or tr(lang, "interview.star_ph_r")
+    return f"{heading}\nS: {s_txt}\nT: {t_txt}\nA: {a_txt}\nR: {r_txt}"
+
+
+def append_card_markdown(existing: str, card_md: str) -> str:
+    """Anexa una tarjeta Markdown al contenido de una pestaña con separación limpia."""
+    body = card_md.strip()
+    if not existing.strip():
+        return f"{body}\n"
+    return f"{existing.rstrip()}\n\n{body}\n"
+
+
+def all_deck_cards(deck: InterviewDeck, lang: str = "es") -> list[TagMatch]:
+    """Lista ordenada de todas las tarjetas del mazo a través de todas las pestañas."""
+    out: list[TagMatch] = []
+    for ti, tab in enumerate(deck.tabs):
+        for ci, card in enumerate(parse_cards(tab.content, lang)):
+            out.append(
+                TagMatch(
+                    tab_index=ti,
+                    card_index=ci,
+                    tab_title=tab.title,
+                    card_title=card.title,
+                    tags=card.tags,
+                    line_index=card.line_index,
+                )
+            )
+    return out
+
+
+def deck_tag_index(deck: InterviewDeck, lang: str = "es") -> dict[str, list[TagMatch]]:
+    """Índice ordenado de competencias (etiqueta -> tarjetas coincidentes en todo el mazo)."""
+    buckets: dict[str, list[TagMatch]] = {}
+    for match in all_deck_cards(deck, lang):
+        for tag in match.tags:
+            buckets.setdefault(tag, []).append(match)
+    return dict(sorted(buckets.items()))
+
+
+def deck_card_at(deck: InterviewDeck, flat_index: int, lang: str = "es") -> tuple[int, int] | None:
+    """Convierte un índice plano del mazo en `(tab_index, card_index)`."""
+    if flat_index < 0:
+        return None
+    matches = all_deck_cards(deck, lang)
+    if flat_index >= len(matches):
+        return None
+    m = matches[flat_index]
+    return (m.tab_index, m.card_index)
+
+
+def format_duration(seconds: float) -> str:
+    total = max(0, int(seconds))
+    mins, secs = divmod(total, 60)
+    return f"{mins}:{secs:02d}"
+
+
+def timer_zone(elapsed: float, target: int) -> str:
+    """Devuelve 'ok' (<75 %), 'warn' (75–99 %) u 'over' (>=100 %)."""
+    if target <= 0:
+        return "ok"
+    ratio = max(0.0, float(elapsed)) / float(target)
+    if ratio >= 1.0:
+        return "over"
+    if ratio >= 0.75:
+        return "warn"
+    return "ok"
+
+
 def deck_remote_state(deck: InterviewDeck, lang: str = "es") -> dict:
-    """Serializa pestañas y tarjetas activas para el control remoto."""
+    """Serializa pestañas, tarjetas y matriz de etiquetas para el control remoto."""
     deck.clamp(lang)
     cards = deck.cards_for(deck.active_tab, lang)
+    all_matches = all_deck_cards(deck, lang)
+    tag_set: set[str] = set()
+    all_cards = []
+    for m in all_matches:
+        tag_set.update(m.tags)
+        all_cards.append(
+            {
+                "tab": m.tab_index,
+                "card": m.card_index,
+                "tab_title": m.tab_title,
+                "title": m.card_title,
+                "tags": list(m.tags),
+            }
+        )
+    cur_card = cards[deck.active_card] if cards else None
     return {
         "tabs": [t.title for t in deck.tabs],
         "active_tab": deck.active_tab,
         "cards": [{"title": c.title, "tags": list(c.tags)} for c in cards],
         "active_card": deck.active_card,
+        "tags": sorted(tag_set),
+        "all_cards": all_cards,
+        "beat_count": len(cur_card.beats) if cur_card is not None else 0,
     }

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import AUDIO_OK, CALIBRATION_SECONDS, VoiceMeter, calibrate, input_devices
-from .config import APP_MODES, RANGES, SPEECH_LANGS, VOICE_MODES
+from .config import APP_MODES, INTERVIEW_VIEWS, RANGES, SPEECH_LANGS, VOICE_MODES
 from .geometry import CAMERA_PRESETS, top_panel_height
 from .i18n import LANGUAGES, tr
 from .prompter import rect_tuple, target_screen
@@ -70,6 +70,19 @@ class SettingsDialog(QDialog):
             self.app_mode.addItem(self._t(f"mode.{app_mode}"), app_mode)
         self.app_mode.setCurrentIndex(max(0, self.app_mode.findData(conf.get("app_mode", "teleprompter"))))
         f.addRow(self._t("settings.app_mode"), self.app_mode)
+
+        self.interview_view = QComboBox()
+        for view in INTERVIEW_VIEWS:
+            self.interview_view.addItem(self._t(f"settings.interview_view_{view}"), view)
+        self.interview_view.setCurrentIndex(max(0, self.interview_view.findData(conf.get("interview_view", "card"))))
+        f.addRow(self._t("settings.interview_view"), self.interview_view)
+
+        self.interview_target = QSpinBox()
+        self.interview_target.setRange(*RANGES["interview_target_sec"])
+        self.interview_target.setSingleStep(15)
+        self.interview_target.setSuffix(" s")
+        self.interview_target.setValue(int(conf.get("interview_target_sec", 120)))
+        f.addRow(self._t("settings.interview_target"), self.interview_target)
 
         self.mode = QComboBox()
         self.mode.addItem(self._t("settings.mode_notch"), "notch")
@@ -429,6 +442,8 @@ class SettingsDialog(QDialog):
         c = self.conf
         c["language"] = self.language.currentData()
         c["app_mode"] = self.app_mode.currentData()
+        c["interview_view"] = self.interview_view.currentData()
+        c["interview_target_sec"] = self.interview_target.value()
         c["mode"] = self.mode.currentData()
         c["notch_width_pct"] = self.nw.value()
         c["screen"] = self.screen_box.currentData()

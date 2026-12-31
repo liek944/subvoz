@@ -159,3 +159,41 @@ def test_interview_remote_commands_and_page(bridge):
     assert "Hide notch" in page_en
     assert "Filter by title or tag" in page_en
     assert json.dumps("No matching cards") in page_en
+
+
+def test_interview_int02_remote_commands_tags_beats_and_timer(bridge):
+    got = []
+    bridge.command.connect(lambda c, i: got.append((c, i)))
+    app = QtCore.QCoreApplication.instance() or QtCore.QCoreApplication([])
+
+    for cmd, idx in (("card_jump", 3), ("beat_next", -1), ("beat_prev", -1), ("timer_reset", -1)):
+        suffix = f"&i={idx}" if idx >= 0 else ""
+        _req(f"{bridge.base}/api/cmd?t={TOKEN}&c={cmd}{suffix}", "POST")
+    app.processEvents()
+    assert got == [("card_jump", 3), ("beat_next", -1), ("beat_prev", -1), ("timer_reset", -1)]
+
+    bridge.state.update(
+        app_mode="interview",
+        tags=["conflict", "leadership"],
+        all_cards=[{"tab": 1, "card": 0, "tab_title": "STAR", "title": "Conflict", "tags": ["conflict"]}],
+        interview_view="stepper",
+        active_beat=2,
+        beat_count=4,
+        timer_elapsed=95,
+        timer_target=120,
+        timer_zone="warn",
+    )
+    state = json.loads(_req(f"{bridge.base}/api/state?t={TOKEN}").read())
+    assert state["tags"] == ["conflict", "leadership"]
+    assert state["all_cards"][0]["tab_title"] == "STAR"
+    assert state["active_beat"] == 2 and state["beat_count"] == 4
+    assert state["timer_elapsed"] == 95 and state["timer_zone"] == "warn"
+
+    page_es = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert 'id="tags"' in page_es and 'id="pacing"' in page_es and 'id="beatrow"' in page_es
+    assert "card_jump" in page_es
+    assert "↺ Tiempo" in page_es and "⏮ Punto" in page_es and "Punto ⏭" in page_es
+
+    bridge.lang = "en"
+    page_en = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert "↺ Timer" in page_en and "⏮ Beat" in page_en and "Beat ⏭" in page_en

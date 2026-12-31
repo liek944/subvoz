@@ -32,6 +32,8 @@ def interview_deck_file() -> Path:
 DEFAULTS: dict = {
     "language": "es",           # es | en
     "app_mode": "teleprompter", # teleprompter | interview
+    "interview_view": "card",   # card | stepper
+    "interview_target_sec": 120,# segundos objetivo por respuesta en entrevista
     "mode": "notch",            # notch | floating
     "notch_width_pct": 32,      # % del ancho de la pantalla
     "notch_height": 150,
@@ -67,10 +69,12 @@ RANGES: dict[str, tuple[int, int]] = {
     "speed": (5, 300),
     "sensitivity": (0, 100),
     "countdown": (0, 10),
+    "interview_target_sec": (30, 600),
     "remote_port": (1024, 65535),
 }
 
 APP_MODES = ("teleprompter", "interview")
+INTERVIEW_VIEWS = ("card", "stepper")
 MODES = ("notch", "floating")
 PANEL_MODES = ("below", "over")
 VOICE_MODES = ("volume", "words")
@@ -115,6 +119,8 @@ def sanitize(raw: object) -> dict:
         conf["language"] = DEFAULTS["language"]
     if conf["app_mode"] not in APP_MODES:
         conf["app_mode"] = DEFAULTS["app_mode"]
+    if conf["interview_view"] not in INTERVIEW_VIEWS:
+        conf["interview_view"] = DEFAULTS["interview_view"]
     if conf["mode"] not in MODES:
         conf["mode"] = DEFAULTS["mode"]
     if conf["panel_mode"] not in PANEL_MODES:

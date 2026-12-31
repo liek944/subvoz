@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Modo Entrevista — constructor STAR, matriz de competencias, paso a paso y temporizador**: botón *+ Historia STAR* y filtro transversal por etiquetas de competencia en el editor; vista paso a paso (`S`, `Espacio` / `Shift+Espacio`) que enfoca un punto `S / T / A / R` a la vez; temporizador de respuesta configurable (`30–600 s`, alertas al 75 % y 100 %, reinicio con `T` o al cambiar tarjeta); y chips de etiquetas entre pestañas (`card_jump`), paso de puntos (`beat_next`/`beat_prev`) y reinicio de tiempo (`timer_reset`) en el control remoto.
 - **Modo Entrevista (dual-mode)**: nuevo modo *Entrevista* junto al teleprompter clásico (selector en barra de herramientas y Ajustes) con editor de pestañas múltiples (`~/.config/mirada/interview_deck.json`, guardado atómico `0600`), tarjetas aisladas en el notch con formato STAR (`S:`/`T:`/`A:`/`R:`) y etiquetas `[etiqueta]`, ocultado instantáneo (`H` o remoto), atajos (`[`/`]`/`Tab` para pestañas, `RePág`/`AvPág`/`1-9` para tarjetas) y control remoto en el teléfono con selector de pestañas y búsqueda en vivo.
 - **macOS (experimental)**: el notch puede ponerse sobre la barra de menú y ya no desaparece al cambiar de app. Instalación con `uv tool install` o `pipx`; ver el README.
 - **Control remoto con VPN**: muestra la IP de la red local (Wi-Fi/Ethernet) en lugar del túnel VPN (Tailscale, WireGuard) o puentes virtuales cuando hay una VPN activa.

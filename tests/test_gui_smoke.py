@@ -1470,3 +1470,224 @@ def test_mainwindow_dual_mode_tabs_remote_and_persistence(qapp, tmp_path, monkey
     w.stop_prompter()
     w.close()
     qapp.processEvents()
+
+
+def test_interview_stepper_and_answer_timer_prompter(qapp, tmp_path, monkeypatch):
+    import time
+
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.interview import InterviewDeck, InterviewTab
+    from mirada.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(
+        language="en",
+        app_mode="interview",
+        interview_view="stepper",
+        interview_target_sec=100,
+        voice=False,
+        countdown=0,
+        notch_height=160,
+    )
+    deck = InterviewDeck(
+        tabs=[
+            InterviewTab(
+                "STAR",
+                "# Scope Clash <script>x</script> [conflict, leadership]\n"
+                "S: Rush request from PM.\n"
+                "T: Keep checkout reliable.\n"
+                "A: Shipped behind feature flag.\n"
+                "R: Zero downtime and +28% adoption.\n\n"
+                "# Prose Only [notes]\n"
+                "Plain paragraph without bullets.\n",
+            ),
+            InterviewTab("Questions", "# Hiring Manager [leadership]\n- First 90 days?\n"),
+        ],
+        active_tab=0,
+        active_card=0,
+    )
+    p = Prompter(conf, "", VoiceMeter(), deck=deck, active_tab=0, active_card=0)
+
+    # En modo paso a paso solo aparece el punto activo (S), sin mezclar T/A/R ni HTML sin escapar.
+    assert p.active_beat == 0
+    plain = p.doc.toPlainText()
+    assert "Rush request from PM." in plain
+    assert "Keep checkout reliable." not in plain
+    assert "Zero downtime" not in plain
+    assert "<script>x</script>" not in p.doc.toHtml()
+
+    def key(k, mod=Qt.KeyboardModifier.NoModifier):
+        p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, k, mod))
+
+    # Espacio avanza, Shift+Espacio / Backspace retroceden, y se acotan a los extremos.
+    key(Qt.Key.Key_Space)
+    assert p.active_beat == 1
+    assert "Keep checkout reliable." in p.doc.toPlainText()
+    assert "Rush request from PM." not in p.doc.toPlainText()
+
+    p.handle_remote("beat_next", -1)
+    p.handle_remote("beat_next", -1)
+    p.handle_remote("beat_next", -1)
+    assert p.active_beat == 3
+    assert "Zero downtime" in p.doc.toPlainText()
+
+    key(Qt.Key.Key_Space, Qt.KeyboardModifier.ShiftModifier)
+    assert p.active_beat == 2
+    p.handle_remote("beat_prev", -1)
+    assert p.active_beat == 1
+
+    # Tecla S alterna entre vista completa y paso a paso.
+    key(Qt.Key.Key_S)
+    assert p.interview_view() == "card"
+    assert "Rush request from PM." in p.doc.toPlainText()
+    assert "Zero downtime" in p.doc.toPlainText()
+    key(Qt.Key.Key_S)
+    assert p.interview_view() == "stepper"
+    assert "Keep checkout reliable." in p.doc.toPlainText()
+
+    # Temporizador de respuesta: zonas <75 %, 75-99 %, >=100 %, reinicio con T / remoto y al cambiar tarjeta.
+    p._timer_start = time.monotonic() - 10.0
+    assert p.answer_timer_zone() == "ok"
+    assert not p.grab().isNull()
+
+    p._timer_start = time.monotonic() - 80.0
+    assert p.answer_timer_zone() == "warn"
+    assert not p.grab().isNull()
+
+    p._timer_start = time.monotonic() - 110.0
+    assert p.answer_timer_zone() == "over"
+    assert not p.grab().isNull()
+
+    key(Qt.Key.Key_T)
+    assert p.answer_elapsed() < 2.0
+    assert p.answer_timer_zone() == "ok"
+
+    p._timer_start = time.monotonic() - 110.0
+    p.handle_remote("timer_reset", -1)
+    assert p.answer_elapsed() < 2.0
+
+    # Cambiar a tarjeta sin puntos (solo prosa) reinicia temporizador/punto y muestra la prosa completa.
+    p._timer_start = time.monotonic() - 95.0
+    p.select_card(1)
+    assert p.active_beat == 0
+    assert p.answer_elapsed() < 2.0
+    assert "Plain paragraph without bullets." in p.doc.toPlainText()
+
+    # Salto directo entre pestañas por índice plano (card_jump) reinicia temporizador y cambia pestaña.
+    p._timer_start = time.monotonic() - 95.0
+    p.handle_remote("card_jump", 2)
+    assert deck.active_tab == 1 and deck.active_card == 0
+    assert p.answer_elapsed() < 2.0
+    assert "First 90 days?" in p.doc.toPlainText()
+
+    p.close()
+    qapp.processEvents()
+
+
+def test_mainwindow_star_builder_tag_matrix_and_remote_int02(qapp, tmp_path, monkeypatch):
+    import time
+
+    from mirada import app as app_mod
+    from mirada.settings import SettingsDialog
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    w = app_mod.MainWindow()
+    w.set_app_mode("interview")
+
+    # Ajustes guarda interview_view e interview_target_sec y los aplica sin reiniciar el temporizador vivo.
+    d = SettingsDialog(w.conf, w)
+    d.interview_view.setCurrentIndex(d.interview_view.findData("stepper"))
+    d.interview_target.setValue(90)
+    d.apply()
+    assert w.conf["interview_view"] == "stepper"
+    assert w.conf["interview_target_sec"] == 90
+
+    # Constructor STAR (diálogo + inserción en la pestaña activa) refresca matriz de etiquetas.
+    dlg = app_mod.StarCardDialog("en", w)
+    dlg.title_edit.setText("Migration Rollout")
+    dlg.tags_edit.setText("leadership, reliability")
+    dlg.s_edit.setText("Legacy DB hit limits.")
+    dlg.t_edit.setText("Migrate with zero downtime.")
+    dlg.a_edit.setText("Dual-write with shadow reads.")
+    dlg.r_edit.setText("Cut p99 by 60%.")
+    vals = dlg.values()
+    dlg.close()
+
+    w.deck_tabs.setCurrentIndex(0)
+    assert w.add_star_card(**vals) is True
+    assert "# Migration Rollout [leadership, reliability]" in w._tab_editors[0].toPlainText()
+    assert w._deck_dirty is True
+
+    # Etiqueta compartida entre pestañas lista tarjetas de varias pestañas y salta a la elegida.
+    w.deck_tabs.setCurrentIndex(1)
+    assert w.add_star_card(
+        title="Team Mentoring",
+        tags="leadership",
+        situation="Junior onboarding slow.",
+        task="Halve ramp time.",
+        action="Built pairing playbook.",
+        result="Ramp cut from 6 to 3 weeks.",
+    ) is True
+
+    idx = w.tag_box.findData("leadership")
+    assert idx >= 0
+    w.tag_box.setCurrentIndex(idx)
+    targets = [w.tag_cards_box.itemData(i) for i in range(w.tag_cards_box.count())]
+    assert len(targets) >= 2
+    assert len({t for t, _ in targets}) >= 2
+
+    # Iniciar HUD y saltar vía matriz de etiquetas y vía remoto (card_jump / beat_next / timer_reset).
+    w.conf["remote"] = True
+    w.conf["remote_port"] = 0
+    w.apply_remote()
+    w.start_prompter()
+    assert w.prompter is not None and w.prompter.interview_view() == "stepper"
+
+    # Aplicar ajustes en vivo preserva el temporizador en curso.
+    w.prompter._timer_start = time.monotonic() - 40.0
+    monkeypatch.setattr(app_mod.SettingsDialog, "exec", lambda self: 1)
+    monkeypatch.setattr(app_mod.SettingsDialog, "apply", lambda self: self.conf.update(interview_target_sec=150))
+    w.open_settings()
+    assert w.prompter.answer_elapsed() >= 39.0
+    assert w.remote.state["timer_target"] == 150
+
+    target_tab, target_card = targets[0]
+    w.tag_cards_box.setCurrentIndex(0)
+    w._jump_selected_tag_card()
+    assert w.deck.active_tab == target_tab and w.deck.active_card == target_card
+
+    # Salto entre pestañas vía comando remoto card_jump.
+    last_flat = len(w.remote.state["all_cards"]) - 1
+    assert last_flat > 0
+    w.on_remote("card_jump", last_flat)
+    expected_last = w.remote.state["all_cards"][last_flat]
+    assert w.deck.active_tab == expected_last["tab"]
+    assert w.deck.active_card == expected_last["card"]
+
+    # Avanzar/retroceder punto y reiniciar temporizador vía remoto.
+    w.on_remote("tab", 1)
+    w.on_remote("beat_next", -1)
+    assert w.prompter.active_beat == 1
+    assert w.remote.state["active_beat"] == 1
+    assert w.remote.state["beat_count"] == 4
+
+    w.on_remote("beat_prev", -1)
+    assert w.prompter.active_beat == 0
+    assert w.remote.state["active_beat"] == 0
+
+    w.prompter._timer_start = time.monotonic() - 160.0
+    w.push_state()
+    assert w.remote.state["timer_zone"] == "over"
+    w.on_remote("timer_reset", -1)
+    assert w.remote.state["timer_zone"] == "ok"
+    assert w.remote.state["timer_elapsed"] < 2
+
+    w.conf["remote"] = False
+    w.stop_prompter()
+    w.close()
+    qapp.processEvents()

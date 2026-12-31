@@ -1,8 +1,8 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-31 (Round 1 & Round 2 Completed; Upstream merge `b1d52ce`; Round 3 `INT-01` Completed)  
-**Baseline Verified:** 109/109 tests passing across 10 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `70 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing, `node --check` on ES/EN remote JS passing, Qt-free 8/8 import check passing  
-**Prior Releases:** `v0.1.0` through `v0.4.1`, plus `v0.5.0` landed on `main` (`69364c2`); `SPEECH-01` (`4c7e584`) & `SPEECH-02` completed; upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); `INT-01` completed on `feat/INT-01-interview-tabs-cards-remote`  
-**Active Roadmap:** Round 3 — Dual-Mode Interview & Cue-Card HUD (`INT-01` through `INT-03`, `1/3 COMPLETED`; Round 1 `5/5`, Round 2 `2/2` COMPLETED)
+**Updated:** 2026-12-31 (Round 1 & Round 2 Completed; Upstream merge `b1d52ce`; Round 3 `INT-01` & `INT-02` Completed)  
+**Baseline Verified:** 116/116 tests passing across 10 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `74 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing, `node --check` on ES/EN remote JS passing, Qt-free 8/8 import check passing  
+**Prior Releases:** `v0.1.0` through `v0.4.1`, plus `v0.5.0` landed on `main` (`69364c2`); `SPEECH-01` (`4c7e584`) & `SPEECH-02` completed; upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); `INT-01` (`bd383cc`) & `INT-02` completed  
+**Active Roadmap:** Round 3 — Dual-Mode Interview & Cue-Card HUD (`INT-01` through `INT-03`, `2/3 COMPLETED`; Round 1 `5/5`, Round 2 `2/2` COMPLETED)
 
 ---
 
@@ -27,7 +27,7 @@
 | `src/mirada/aligner.py` | Yes | Pure-Python script tokenizer (`ScriptWord`, `normalize_word()`, `tokenize_script()`), fuzzy edit-similarity, and monotonic sliding-window `ScriptAligner` immune to stray/noise words. |
 | `src/mirada/speech_models.py` | Yes | XDG data-dir model catalog (`MODELS` for `en`/`es` streaming Zipformer models), HTTPS + SHA-256 verified downloader with cancel/progress, and TarSlip-safe atomic extraction. |
 | `src/mirada/speech.py` | Yes | Optional `sherpa_onnx` import (`SPEECH_OK` fallback) and `WordTracker` daemon worker consuming audio chunks from a bounded queue, decoding streaming ASR, and updating `ScriptAligner`. |
-| `src/mirada/interview.py` | Yes | Round 3 interview deck model (`InterviewBeat`, `InterviewCard`, `InterviewTab`, `InterviewDeck`), Markdown card/tag/STAR parser, bilingual sample deck, atomic `0600` `interview_deck.json` persistence, remote state serializer, and (in `INT-03`) offline `BeatMatcher`. |
+| `src/mirada/interview.py` | Yes | Round 3 interview deck model (`InterviewBeat`, `InterviewCard`, `InterviewTab`, `InterviewDeck`, `TagMatch`), Markdown card/tag/STAR parser, STAR template formatter (`format_star_card`), cross-tab tag index (`deck_tag_index`, `all_deck_cards`, `deck_card_at`), timer helpers (`format_duration`, `timer_zone`), bilingual sample deck, atomic `0600` `interview_deck.json` persistence, remote state serializer, and (in `INT-03`) offline `BeatMatcher`. |
 | `src/mirada/emoji.py` | Partial | Color-emoji probe (`is_colorful()` pure Python; `renders_in_color()` / `ensure_emoji_font()` lazy-import Qt) and bundled CBDT font fallback (`fonts/MiradaEmoji.ttf`). |
 | `src/mirada/macos.py` | Partial | Optional macOS Cocoa window-level helper (`float_above_menu_bar()` via `ctypes` Objective-C runtime; no-op on Linux/offscreen). |
 | `src/mirada/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), dual-mode rendering (scrolling script or isolated interview cue-card with stealth blank/hide), adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
@@ -334,7 +334,7 @@
 | Priority | ID | Work Package | Findings Covered | Effort | Status | Branch |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **1** | **INT-01** | **Multi-Tab Interview Decks, Isolated Notch Cue-Cards & Tabbed Phone Remote** | — | L | `COMPLETED` | `feat/INT-01-interview-tabs-cards-remote` |
-| **2** | **INT-02** | **STAR Scenario Builder, Competency Tag Matrix, Beat Stepper & Answer Timer** | — | M | `PLANNED` | `feat/INT-02-star-cards-tags-timer` |
+| **2** | **INT-02** | **STAR Scenario Builder, Competency Tag Matrix, Beat Stepper & Answer Timer** | — | M | `COMPLETED` | `feat/INT-02-star-cards-tags-timer` |
 | **3** | **INT-03** | **Offline Voice Beat Tracking for Interview Cards (`sherpa-onnx`)** | — | M | `PLANNED` | `feat/INT-03-offline-voice-beat-tracking` |
 
 ### Intent, Goals & Non-Goals
@@ -382,10 +382,11 @@
    - Remote web UI dynamically switches between classic teleprompter controls (`app_mode == "teleprompter"`) and Interview Cockpit (`app_mode == "interview"`): Hide/Show toggle, horizontal tab pills, client-side instant card/tag search box, card list with tag badges and active highlight, prev/next card, and scroll up/down — using DOM `textContent` strictly (never unescaped `innerHTML`).
    - Full ES/EN translations in `src/mirada/i18n.py` with placeholder parity.
 
-#### `INT-02` — STAR Scenario Builder, Competency Tag Matrix, Beat Stepper & Answer Timer (Planned)
-- Structured STAR story dialog/template insertion in Interview workspace and cross-tab competency tag index.
-- Card display modes (`full` vs `stepper` focusing one `S / T / A / R` beat at a time) + configurable answer pacing timer (`interview_target_sec`, `30..600 s`, default `120 s`, color shift at 75% / 100%).
-- Phone remote upgrades: tappable cross-tab competency tag chips (`card_jump` across tabs), `beat_next` / `beat_prev`, and `timer_reset` commands.
+#### `INT-02` — STAR Scenario Builder, Competency Tag Matrix, Beat Stepper & Answer Timer
+- **Config & Settings (`src/mirada/config.py`, `src/mirada/settings.py`):** Added `interview_view` (`"card"` | `"stepper"`, default `"card"`) and `interview_target_sec` (`30..600`, default `120`) with validation/clamping in `sanitize()` and live controls in `SettingsDialog`.
+- **STAR Builder & Competency Tag Matrix (`src/mirada/interview.py`, `src/mirada/app.py`):** Added Qt-free `TagMatch`, `normalize_tags()`, `format_star_card()`, `append_card_markdown()`, `all_deck_cards()`, `deck_tag_index()`, `deck_card_at()`, `format_duration()`, and `timer_zone()`. Added `StarCardDialog` (`+ STAR story` button) and a cross-tab competency tag filter & jump bar in the Interview workspace (`jump_to_deck_card()`).
+- **Beat Stepper & Answer Pacing Timer (`src/mirada/prompter.py`):** Added `stepper` focus rendering (card title, active/past/upcoming beat breadcrumb, focused single-beat body with plain-prose fallback), hotkeys (`S` toggle view, `Space` / `Shift+Space` / `Backspace` beat stepping, `T` timer reset) + context menu items, top 3 px pacing progress bar clipped to the rounded path, right-aligned `M:SS / M:SS` readout shifting at 75% (`#ffb347`) and 100% (`#ff5555`), and automatic beat/timer reset on card/tab switch (`select_tab_card()`, `jump_deck_card()`).
+- **Phone Remote & i18n (`src/mirada/remote.py`, `src/mirada/i18n.py`):** Added `card_jump`, `beat_next`, `beat_prev`, and `timer_reset` to `COMMANDS`, cross-tab competency tag filter chips (`#tags`) triggering `card_jump` across tabs, live pacing readout (`#pacing`) and beat stepper row (`#beatrow`) rendered strictly via DOM `textContent`, plus bilingual ES/EN strings with placeholder parity.
 
 #### `INT-03` — Offline Voice Beat Tracking for Interview Cards (Planned)
 - Qt-free `BeatMatcher` extracting normalized anchor terms per beat of the active card and advancing covered beats monotonically on paraphrased speech partials from `WordTracker`.
@@ -400,10 +401,10 @@
 - [x] Add unit, remote, and offscreen GUI smoke tests (`tests/test_interview.py`, `tests/test_remote.py`, `tests/test_gui_smoke.py`), verify `ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v` (`109 passed`), `PYTHONPATH="src" pytest -v` (`70 passed, 3 skipped`), Qt-free 8/8 import check, `desktop-file-validate`, `appstreamcli validate --no-net`, and `node --check` on generated remote JS, update docs/specs, and commit on `feat/INT-01-interview-tabs-cards-remote`.
 
 ### INT-02 Checklist
-- [ ] Add `interview_view` (`card` | `stepper`) and `interview_target_sec` (`30..600`, default `120`) to `src/mirada/config.py` and `SettingsDialog`.
-- [ ] Add STAR story template/builder UI and cross-tab competency tag helpers in `src/mirada/interview.py` and `src/mirada/app.py`.
-- [ ] Add beat-stepper focus rendering and answer pacing timer (75%/100% visual cues, auto-reset on card switch) in `src/mirada/prompter.py`.
-- [ ] Add cross-tab tag filter chips, beat step (`beat_next`/`beat_prev`), and `timer_reset` to `src/mirada/remote.py` and `src/mirada/i18n.py`, with full tests.
+- [x] Add `interview_view` (`card` | `stepper`) and `interview_target_sec` (`30..600`, default `120`) to `src/mirada/config.py` and `SettingsDialog`.
+- [x] Add STAR story template/builder UI and cross-tab competency tag helpers in `src/mirada/interview.py` and `src/mirada/app.py`.
+- [x] Add beat-stepper focus rendering and answer pacing timer (75%/100% visual cues, auto-reset on card switch) in `src/mirada/prompter.py`.
+- [x] Add cross-tab tag filter chips, beat step (`beat_next`/`beat_prev`), and `timer_reset` to `src/mirada/remote.py` and `src/mirada/i18n.py`, with full tests (`116 passed` offscreen Qt, `74 passed, 3 skipped` pure-Python, `ruff check .`, Qt-free 8/8, `node --check`, `desktop-file-validate`, `appstreamcli validate --no-net`).
 
 ### INT-03 Checklist
 - [ ] Implement Qt-free `BeatMatcher` in `src/mirada/interview.py` (beat anchor extraction + monotonic fuzzy beat check-off tolerant of paraphrasing/off-script speech) with unit tests.

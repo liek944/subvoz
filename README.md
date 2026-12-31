@@ -14,7 +14,7 @@
 - **Modo flotante:** ventana que puedes mover y redimensionar.
 - **Seguimiento por voz:** avanza mientras hablas — por volumen (por defecto) o por reconocimiento de palabras sin conexión (`sherpa-onnx`); no envía audio a ningún lado.
 - **Secciones:** las líneas que empiezan con `#` se convierten en secciones a las que puedes saltar.
-- **Modo Entrevista (dual):** cambia entre *Teleprompter* y *Entrevista* desde la barra de herramientas o Ajustes para gestionar pestañas de tarjetas aisladas (incluyendo prefijos STAR `S:`/`T:`/`A:`/`R:` y etiquetas `[conflicto, liderazgo]`), sin desplazamiento automático, con ocultado instantáneo (`H`) y cambio de pestañas/tarjetas desde el control remoto del teléfono.
+- **Modo Entrevista (dual):** cambia entre *Teleprompter* y *Entrevista* desde la barra de herramientas o Ajustes para gestionar pestañas de tarjetas aisladas (constructor STAR `S:`/`T:`/`A:`/`R:`, matriz transversal de etiquetas `[conflicto, liderazgo]`, vista completa o paso a paso `S`, temporizador de respuesta con alertas al 75 %/100 %), ocultado instantáneo (`H`) y control remoto con pestañas, chips de etiquetas y paso de puntos.
 - **Control remoto** desde el teléfono en la misma Wi-Fi (opcional, desactivado por defecto).
 - **Idioma:** interfaz en español e inglés (configurable en **Ajustes**).
 - Modo espejo, cuenta regresiva, color y tamaño de letra, opacidad.

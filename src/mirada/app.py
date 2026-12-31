@@ -8,13 +8,18 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QAction, QFont, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QFont, QIcon, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -34,8 +39,13 @@ from .emoji import ensure_emoji_font
 from .i18n import tr
 from .interview import (
     InterviewTab,
+    TagMatch,
+    all_deck_cards,
+    append_card_markdown,
     deck_remote_state,
+    deck_tag_index,
     deck_to_dict,
+    format_star_card,
     is_sample_deck,
     load_deck,
     sample_deck,
@@ -47,6 +57,58 @@ from .remote import RemoteBridge
 from .settings import SettingsDialog
 from .speech import WordTracker
 from .speech_models import MODELS, resolve_speech_lang
+
+
+class StarCardDialog(QDialog):
+    """Constructor guiado de tarjetas STAR para el modo Entrevista."""
+
+    def __init__(self, lang: str = "es", parent=None):
+        super().__init__(parent)
+        self._lang = lang
+        self.setWindowTitle(tr(lang, "interview.star_dialog_title"))
+        self.setMinimumWidth(460)
+        f = QFormLayout(self)
+
+        self.title_edit = QLineEdit()
+        self.title_edit.setPlaceholderText(tr(lang, "interview.star_title_ph"))
+        f.addRow(tr(lang, "interview.star_title"), self.title_edit)
+
+        self.tags_edit = QLineEdit()
+        self.tags_edit.setPlaceholderText(tr(lang, "interview.star_tags_ph"))
+        f.addRow(tr(lang, "interview.star_tags"), self.tags_edit)
+
+        self.s_edit = QLineEdit()
+        self.s_edit.setPlaceholderText(tr(lang, "interview.star_ph_s"))
+        f.addRow(tr(lang, "interview.star_s"), self.s_edit)
+
+        self.t_edit = QLineEdit()
+        self.t_edit.setPlaceholderText(tr(lang, "interview.star_ph_t"))
+        f.addRow(tr(lang, "interview.star_t"), self.t_edit)
+
+        self.a_edit = QLineEdit()
+        self.a_edit.setPlaceholderText(tr(lang, "interview.star_ph_a"))
+        f.addRow(tr(lang, "interview.star_a"), self.a_edit)
+
+        self.r_edit = QLineEdit()
+        self.r_edit.setPlaceholderText(tr(lang, "interview.star_ph_r"))
+        f.addRow(tr(lang, "interview.star_r"), self.r_edit)
+
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText(tr(lang, "btn.ok"))
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(tr(lang, "btn.cancel"))
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def values(self) -> dict[str, str]:
+        return {
+            "title": self.title_edit.text(),
+            "tags": self.tags_edit.text(),
+            "situation": self.s_edit.text(),
+            "task": self.t_edit.text(),
+            "action": self.a_edit.text(),
+            "result": self.r_edit.text(),
+        }
 
 
 class MainWindow(QMainWindow):
@@ -92,11 +154,30 @@ class MainWindow(QMainWindow):
         self.btn_rename_tab.clicked.connect(lambda: self.rename_interview_tab())
         self.btn_delete_tab = QPushButton()
         self.btn_delete_tab.clicked.connect(self.delete_interview_tab)
+        self.btn_add_star = QPushButton()
+        self.btn_add_star.clicked.connect(lambda: self.add_star_card())
         tab_bar_row.addWidget(self.btn_add_tab)
         tab_bar_row.addWidget(self.btn_rename_tab)
         tab_bar_row.addWidget(self.btn_delete_tab)
+        tab_bar_row.addWidget(self.btn_add_star)
         tab_bar_row.addStretch(1)
         iv_layout.addLayout(tab_bar_row)
+
+        tag_bar_row = QHBoxLayout()
+        tag_bar_row.setContentsMargins(6, 0, 6, 0)
+        self.tag_filter_label = QLabel()
+        self.tag_box = QComboBox()
+        self.tag_box.currentIndexChanged.connect(self._refresh_tag_cards)
+        self.tag_cards_box = QComboBox()
+        self.tag_cards_box.activated.connect(self._on_tag_card_activated)
+        self.btn_jump_tag_card = QPushButton()
+        self.btn_jump_tag_card.clicked.connect(self._jump_selected_tag_card)
+        tag_bar_row.addWidget(self.tag_filter_label)
+        tag_bar_row.addWidget(self.tag_box)
+        tag_bar_row.addWidget(self.tag_cards_box, 1)
+        tag_bar_row.addWidget(self.btn_jump_tag_card)
+        iv_layout.addLayout(tag_bar_row)
+        self._tag_index: dict[str, list[TagMatch]] = {}
 
         self.deck_tabs = QTabWidget()
         self.deck_tabs.setMovable(False)
@@ -189,6 +270,7 @@ class MainWindow(QMainWindow):
         finally:
             self._loading_deck = False
         self._update_tab_buttons()
+        self._refresh_tag_matrix()
 
     def _sync_deck_from_editors(self):
         for tab, ed in zip(self.deck.tabs, self._tab_editors, strict=False):
@@ -200,12 +282,125 @@ class MainWindow(QMainWindow):
     def _update_tab_buttons(self) -> None:
         self.btn_delete_tab.setEnabled(len(self.deck.tabs) > 1)
         self.btn_rename_tab.setEnabled(bool(self.deck.tabs))
+        self.btn_add_star.setEnabled(bool(self.deck.tabs))
+
+    def _refresh_tag_matrix(self) -> None:
+        prev_tag = self.tag_box.currentData() if self.tag_box.count() else ""
+        self._tag_index = deck_tag_index(self.deck, self._lang())
+        self.tag_box.blockSignals(True)
+        try:
+            self.tag_box.clear()
+            if self._tag_index:
+                self.tag_box.addItem(self._t("interview.tag_all", n=len(self._tag_index)), "")
+                for tag, matches in self._tag_index.items():
+                    self.tag_box.addItem(f"{tag} ({len(matches)})", tag)
+                idx = self.tag_box.findData(prev_tag)
+                self.tag_box.setCurrentIndex(idx if idx >= 0 else 0)
+            else:
+                self.tag_box.addItem(self._t("interview.tag_none"), "")
+        finally:
+            self.tag_box.blockSignals(False)
+        self._refresh_tag_cards()
+
+    def _refresh_tag_cards(self, *_args) -> None:
+        tag = self.tag_box.currentData() or ""
+        matches = self._tag_index.get(tag, []) if tag else all_deck_cards(self.deck, self._lang())
+        self.tag_cards_box.blockSignals(True)
+        try:
+            self.tag_cards_box.clear()
+            for m in matches:
+                label = f"{m.tab_title} · {m.card_title}"
+                self.tag_cards_box.addItem(label, (m.tab_index, m.card_index))
+        finally:
+            self.tag_cards_box.blockSignals(False)
+        has_cards = bool(matches)
+        self.tag_cards_box.setEnabled(has_cards)
+        self.btn_jump_tag_card.setEnabled(has_cards)
+
+    def _on_tag_card_activated(self, idx: int) -> None:
+        data = self.tag_cards_box.itemData(idx)
+        if isinstance(data, tuple) and len(data) == 2:
+            self.jump_to_deck_card(int(data[0]), int(data[1]))
+
+    def _jump_selected_tag_card(self) -> None:
+        data = self.tag_cards_box.currentData()
+        if isinstance(data, tuple) and len(data) == 2:
+            self.jump_to_deck_card(int(data[0]), int(data[1]))
+
+    def jump_to_deck_card(self, tab_idx: int, card_idx: int) -> None:
+        deck = self._sync_deck_from_editors()
+        if not (0 <= tab_idx < len(deck.tabs)):
+            return
+        cards = deck.cards_for(tab_idx, self._lang())
+        if not cards:
+            return
+        clamped_card = max(0, min(len(cards) - 1, int(card_idx)))
+        deck.active_tab = tab_idx
+        deck.active_card = clamped_card
+        self._deck_dirty = True
+        self._syncing_tab = True
+        try:
+            if 0 <= tab_idx < self.deck_tabs.count():
+                self.deck_tabs.setCurrentIndex(tab_idx)
+            if 0 <= tab_idx < len(self._tab_editors):
+                ed = self._tab_editors[tab_idx]
+                block = ed.document().findBlockByNumber(cards[clamped_card].line_index)
+                if block.isValid():
+                    cursor = QTextCursor(block)
+                    ed.setTextCursor(cursor)
+                    ed.centerCursor()
+            if self.prompter is not None and self.prompter.interview_mode:
+                self.prompter.select_tab_card(tab_idx, clamped_card)
+        finally:
+            self._syncing_tab = False
+        if self.remote.server is not None:
+            self.push_state()
+        self.update_status()
+
+    def add_star_card(
+        self,
+        *,
+        title: str | None = None,
+        tags: str | list[str] | tuple[str, ...] = "",
+        situation: str = "",
+        task: str = "",
+        action: str = "",
+        result: str = "",
+    ) -> bool:
+        idx = self.deck_tabs.currentIndex()
+        if not (0 <= idx < len(self._tab_editors)):
+            return False
+        if title is None:
+            dlg = StarCardDialog(self._lang(), self)
+            if not dlg.exec():
+                return False
+            vals = dlg.values()
+            title = vals["title"]
+            tags = vals["tags"]
+            situation = vals["situation"]
+            task = vals["task"]
+            action = vals["action"]
+            result = vals["result"]
+        card_md = format_star_card(
+            title,
+            tags,
+            situation=situation,
+            task=task,
+            action=action,
+            result=result,
+            lang=self._lang(),
+        )
+        ed = self._tab_editors[idx]
+        ed.setPlainText(append_card_markdown(ed.toPlainText(), card_md))
+        ed.moveCursor(QTextCursor.MoveOperation.End)
+        return True
 
     def _on_deck_text_changed(self) -> None:
         if self._loading_deck:
             return
         self._deck_dirty = True
         self._sync_deck_from_editors()
+        self._refresh_tag_matrix()
         if self.prompter is not None and self.prompter.interview_mode:
             self.prompter.build_doc()
             self.prompter.wake()
@@ -282,6 +477,7 @@ class MainWindow(QMainWindow):
         self.deck.tabs[idx].title = clean
         self.deck_tabs.setTabText(idx, clean)
         self._deck_dirty = True
+        self._refresh_tag_matrix()
         if self.prompter is not None and self.prompter.interview_mode:
             self.prompter.wake()
         if self.remote.server is not None:
@@ -352,6 +548,9 @@ class MainWindow(QMainWindow):
         self.btn_add_tab.setText(self._t("interview.tab_add"))
         self.btn_rename_tab.setText(self._t("interview.tab_rename"))
         self.btn_delete_tab.setText(self._t("interview.tab_delete"))
+        self.btn_add_star.setText(self._t("interview.star_add"))
+        self.tag_filter_label.setText(self._t("interview.tag_label"))
+        self.btn_jump_tag_card.setText(self._t("interview.tag_jump"))
         self.editor.setPlaceholderText(self._t("editor.placeholder"))
         # Si el usuario aún tiene el guion de ejemplo sin editar, cambiarlo al nuevo idioma.
         if old_lang and old_lang != lang and self.editor.toPlainText().strip() == tr(old_lang, "sample").strip():
@@ -363,6 +562,7 @@ class MainWindow(QMainWindow):
         else:
             for ed in self._tab_editors:
                 ed.setPlaceholderText(self._t("interview.editor_placeholder"))
+            self._refresh_tag_matrix()
         self.remote.lang = lang
         self.update_status()
 
@@ -644,9 +844,13 @@ class MainWindow(QMainWindow):
     def on_remote(self, cmd: str, i: int):
         if self.prompter is None:
             if self._app_mode() == "interview":
-                if cmd in ("toggle", "restart", "tab", "card", "prev_tab", "next_tab", "hide"):
+                open_cmds = (
+                    "toggle", "restart", "tab", "card", "card_jump",
+                    "prev_tab", "next_tab", "hide", "beat_next", "beat_prev", "timer_reset",
+                )
+                if cmd in open_cmds:
                     self.start_prompter()
-                    if self.prompter is not None and cmd in ("tab", "card", "prev_tab", "next_tab", "hide"):
+                    if self.prompter is not None and cmd not in ("toggle", "restart"):
                         self.prompter.handle_remote(cmd, i)
                     self.push_state()
                 return
@@ -671,9 +875,23 @@ class MainWindow(QMainWindow):
             "active_tab": 0,
             "cards": [],
             "active_card": 0,
+            "tags": [],
+            "all_cards": [],
+            "interview_view": self.conf.get("interview_view", "card"),
+            "active_beat": 0,
+            "beat_count": 0,
+            "timer_elapsed": 0,
+            "timer_target": int(self.conf.get("interview_target_sec", 120)),
+            "timer_zone": "ok",
         }
         if mode == "interview":
             state.update(deck_remote_state(self._sync_deck_from_editors(), self._lang()))
+            if p is not None and p.interview_mode:
+                elapsed = int(p.answer_elapsed())
+                state["active_beat"] = p.active_beat
+                state["beat_count"] = len(p.current_card_beats())
+                state["timer_elapsed"] = elapsed
+                state["timer_zone"] = p.answer_timer_zone(elapsed)
         self.remote.state = state
 
     # ---------- ajustes / ayuda ----------
@@ -694,9 +912,16 @@ class MainWindow(QMainWindow):
                     self.start_prompter()
                 elif self.prompter.interview_mode:
                     deck = self._sync_deck_from_editors()
-                    self.prompter.set_deck(deck, active_tab=deck.active_tab, active_card=deck.active_card)
+                    self.prompter.set_deck(
+                        deck,
+                        active_tab=deck.active_tab,
+                        active_card=deck.active_card,
+                        reset_timer=False,
+                    )
                     self.prompter.apply_mode()
                     self.prompter.wake()
+                    if self.remote.server is not None:
+                        self.push_state()
                 else:
                     self.prompter.sections = parse_sections(self.prompter.text, self._lang())
                     self.prompter.build_doc()

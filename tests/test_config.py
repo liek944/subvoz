@@ -157,3 +157,21 @@ def test_app_mode_validated_and_deck_path(tmp_path, monkeypatch):
     for bad in ("cards", 42, None, False):
         assert sanitize({"app_mode": bad})["app_mode"] == "teleprompter"
     assert interview_deck_file() == tmp_path / "mirada" / "interview_deck.json"
+
+
+def test_interview_view_and_target_sec_validated():
+    from mirada.config import INTERVIEW_VIEWS, RANGES
+
+    assert INTERVIEW_VIEWS == ("card", "stepper")
+    assert RANGES["interview_target_sec"] == (30, 600)
+    assert sanitize({})["interview_view"] == "card"
+    assert sanitize({})["interview_target_sec"] == 120
+    assert sanitize({"interview_view": "stepper", "interview_target_sec": 90})["interview_view"] == "stepper"
+    assert sanitize({"interview_target_sec": 90})["interview_target_sec"] == 90
+    assert sanitize({"interview_target_sec": 5})["interview_target_sec"] == 30
+    assert sanitize({"interview_target_sec": 9999})["interview_target_sec"] == 600
+    for bad in ("full", 42, None, True):
+        c = sanitize({"interview_view": bad, "interview_target_sec": bad})
+        assert c["interview_view"] == "card"
+        expected_target = 42 if isinstance(bad, int) and not isinstance(bad, bool) else 120
+        assert c["interview_target_sec"] == expected_target

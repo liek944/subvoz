@@ -67,6 +67,9 @@ Atajos en modo Entrevista:
   [ / ] o Tab    pestaña anterior / siguiente
   RePág / AvPág  tarjeta anterior / siguiente
   1-9            ir a la tarjeta N
+  S              alternar vista tarjeta / paso a paso
+  Espacio        siguiente punto (Shift+Espacio: anterior)
+  T              reiniciar temporizador de respuesta
   H              ocultar / mostrar el notch al instante
   Rueda          desplazar tarjetas largas"""
 
@@ -76,6 +79,9 @@ Interview mode shortcuts:
   [ / ] or Tab   previous / next tab
   PgUp / PgDn    previous / next card
   1-9            jump to card N
+  S              toggle full card / beat stepper view
+  Space          next beat (Shift+Space: previous)
+  T              reset answer timer
   H              instantly hide / show notch
   Mouse wheel    scroll tall cards"""
 
@@ -149,6 +155,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "settings.title": ("Ajustes de Mirada", "Mirada Settings"),
     "settings.language": ("Idioma", "Language"),
     "settings.app_mode": ("Modo de aplicación", "App mode"),
+    "settings.interview_view": ("Vista de entrevista", "Interview view"),
+    "settings.interview_view_card": ("Tarjeta completa", "Full card"),
+    "settings.interview_view_stepper": ("Paso a paso (S → T → A → R)", "Beat stepper (S → T → A → R)"),
+    "settings.interview_target": ("Tiempo objetivo (entrevista)", "Target answer time (interview)"),
     "settings.mode": ("Modo", "Mode"),
     "settings.mode_notch": ("Notch (franja bajo la cámara)", "Notch (strip under the camera)"),
     "settings.mode_floating": ("Ventana flotante", "Floating window"),
@@ -255,6 +265,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "prompter.menu_tab": ("Cambiar pestaña", "Switch tab"),
     "prompter.menu_card": ("Ir a tarjeta", "Jump to card"),
     "prompter.menu_hide": ("Ocultar / mostrar (H)", "Hide / show (H)"),
+    "prompter.menu_view": ("Vista tarjeta / paso a paso (S)", "Toggle full card / beat stepper (S)"),
+    "prompter.menu_beat_next": ("Siguiente punto (Espacio)", "Next beat (Space)"),
+    "prompter.menu_beat_prev": ("Punto anterior (Shift+Espacio)", "Previous beat (Shift+Space)"),
+    "prompter.menu_timer_reset": ("Reiniciar temporizador (T)", "Reset answer timer (T)"),
     "prompter.menu_mode": ("Cambiar modo notch / flotante (N)", "Toggle notch / floating mode (N)"),
     "prompter.menu_mirror": ("Espejo (M)", "Mirror (M)"),
     "prompter.menu_close": ("Cerrar (Esc)", "Close (Esc)"),
@@ -263,6 +277,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "prompter.status_no_mic": (" · sin micrófono", " · no mic"),
     "prompter.status_hover": (" · pausa (mouse)", " · paused (mouse)"),
     "prompter.status_interview": ("{tab} · {card}/{total}", "{tab} · {card}/{total}"),
+    "prompter.status_interview_stepper": (
+        "{tab} · {card}/{total} · {beat}/{beats}",
+        "{tab} · {card}/{total} · {beat}/{beats}",
+    ),
     "prompter.status_interview_empty": ("{tab} · 0/0", "{tab} · 0/0"),
     "interview.tab_default": ("Pestaña {n}", "Tab {n}"),
     "interview.card_default": ("Tarjeta {n}", "Card {n}"),
@@ -276,6 +294,25 @@ TEXTS: dict[str, tuple[str, str]] = {
     "interview.tab_add_prompt": ("Nombre de la nueva pestaña:", "New tab name:"),
     "interview.tab_rename_prompt": ("Nuevo nombre de la pestaña:", "New tab name:"),
     "interview.tab_new_default": ("Nueva pestaña", "New tab"),
+    "interview.star_add": ("+ Historia STAR", "+ STAR story"),
+    "interview.star_dialog_title": ("Nueva historia STAR", "New STAR story"),
+    "interview.star_title": ("Título", "Title"),
+    "interview.star_title_ph": ("Ej. Desacuerdo técnico con Producto", "e.g. Scope disagreement with PM"),
+    "interview.star_tags": ("Etiquetas", "Tags"),
+    "interview.star_tags_ph": ("conflicto, liderazgo, ownership", "conflict, leadership, ownership"),
+    "interview.star_s": ("S — Situación", "S — Situation"),
+    "interview.star_t": ("T — Tarea", "T — Task"),
+    "interview.star_a": ("A — Acción", "A — Action"),
+    "interview.star_r": ("R — Resultado", "R — Result"),
+    "interview.star_default_title": ("Historia STAR", "STAR Story"),
+    "interview.star_ph_s": ("Contexto y problema clave.", "Context and key problem."),
+    "interview.star_ph_t": ("Objetivo o responsabilidad concreta.", "Concrete goal or responsibility."),
+    "interview.star_ph_a": ("Acciones clave que lideraste.", "Key actions you led."),
+    "interview.star_ph_r": ("Resultado medible y aprendizaje.", "Measurable result and takeaway."),
+    "interview.tag_label": ("Competencias:", "Competencies:"),
+    "interview.tag_all": ("Todas las etiquetas ({n})", "All tags ({n})"),
+    "interview.tag_none": ("Sin etiquetas", "No tags"),
+    "interview.tag_jump": ("Ir", "Jump"),
     "interview.file_open_title": ("Abrir mazo o Markdown", "Open deck or Markdown"),
     "interview.file_open_filter": (
         "Mazo / Markdown (*.json *.md *.txt);;Todos (*)",
@@ -304,6 +341,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "remote.restart": ("↺ Desde el inicio", "↺ Back to start"),
     "remote.hide": ("👁 Ocultar notch", "👁 Hide notch"),
     "remote.show": ("👁 Mostrar notch", "👁 Show notch"),
+    "remote.timer_reset": ("↺ Tiempo", "↺ Timer"),
+    "remote.beat_prev": ("⏮ Punto", "⏮ Beat"),
+    "remote.beat_next": ("Punto ⏭", "Beat ⏭"),
+    "remote.st_beat": ("Punto ", "Beat "),
     "remote.prev_card": ("⏮ Tarjeta", "⏮ Card"),
     "remote.next_card": ("Tarjeta ⏭", "Card ⏭"),
     "remote.search_placeholder": ("Filtrar por título o etiqueta…", "Filter by title or tag…"),

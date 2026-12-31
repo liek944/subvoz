@@ -5,7 +5,13 @@ from mirada.interview import (
     InterviewBeat,
     InterviewDeck,
     InterviewTab,
+    all_deck_cards,
+    append_card_markdown,
+    deck_card_at,
     deck_remote_state,
+    deck_tag_index,
+    format_duration,
+    format_star_card,
     is_sample_deck,
     load_deck,
     parse_cards,
@@ -13,6 +19,7 @@ from mirada.interview import (
     sample_deck,
     sanitize_deck,
     save_deck,
+    timer_zone,
 )
 
 
@@ -149,3 +156,74 @@ def test_deck_remote_state_serializable():
     assert encoded["tabs"][1] == "STAR Stories"
     assert len(encoded["cards"]) == 2
     assert "conflict" in encoded["cards"][0]["tags"]
+    assert "conflict" in encoded["tags"]
+    assert encoded["beat_count"] == 4
+    assert len(encoded["all_cards"]) == deck.total_cards("en")
+
+
+def test_format_star_card_and_append_markdown():
+    md = format_star_card(
+        "Cache Outage",
+        "Crisis, ownership; crisis",
+        situation="Redis crashed at peak.",
+        task="Restore reads in 10 min.",
+        action="Fell back to DB with rate limits.",
+        result="Zero lost orders.",
+        lang="en",
+    )
+    cards = parse_cards(md, lang="en")
+    assert len(cards) == 1
+    assert cards[0].title == "Cache Outage"
+    assert cards[0].tags == ("crisis", "ownership")
+    assert [b.label for b in cards[0].beats] == ["S", "T", "A", "R"]
+    assert cards[0].beats[3].text == "Zero lost orders."
+
+    # Plantilla vacía usa textos guía en el idioma elegido y sigue formando 4 puntos STAR.
+    blank_es = parse_cards(format_star_card("", lang="es"), lang="es")
+    assert blank_es[0].title == "Historia STAR"
+    assert [b.label for b in blank_es[0].beats] == ["S", "T", "A", "R"]
+
+    assert append_card_markdown("", md) == f"{md}\n"
+    combined = append_card_markdown("# First\n- Note\n", md)
+    assert len(parse_cards(combined, lang="en")) == 2
+
+
+def test_cross_tab_tag_index_and_card_lookup():
+    deck = InterviewDeck(
+        tabs=[
+            InterviewTab("Intro", "# Pitch [intro, leadership]\n- Hi\n"),
+            InterviewTab(
+                "STAR",
+                "# Conflict [conflict, leadership]\nS: A\nR: B\n\n# Outage [crisis]\nS: C\nR: D\n",
+            ),
+        ]
+    )
+    idx = deck_tag_index(deck, "en")
+    assert list(idx.keys()) == ["conflict", "crisis", "intro", "leadership"]
+    assert [(m.tab_index, m.card_index) for m in idx["leadership"]] == [(0, 0), (1, 0)]
+
+    flat = all_deck_cards(deck, "en")
+    assert [(m.tab_index, m.card_index, m.card_title) for m in flat] == [
+        (0, 0, "Pitch"),
+        (1, 0, "Conflict"),
+        (1, 1, "Outage"),
+    ]
+    assert deck_card_at(deck, 0, "en") == (0, 0)
+    assert deck_card_at(deck, 2, "en") == (1, 1)
+    assert deck_card_at(deck, -1, "en") is None
+    assert deck_card_at(deck, 3, "en") is None
+
+
+def test_timer_duration_and_zones():
+    assert format_duration(-5) == "0:00"
+    assert format_duration(0) == "0:00"
+    assert format_duration(59.9) == "0:59"
+    assert format_duration(125.4) == "2:05"
+
+    assert timer_zone(0, 120) == "ok"
+    assert timer_zone(89.9, 120) == "ok"
+    assert timer_zone(90.0, 120) == "warn"
+    assert timer_zone(119.9, 120) == "warn"
+    assert timer_zone(120.0, 120) == "over"
+    assert timer_zone(200.0, 120) == "over"
+    assert timer_zone(50.0, 0) == "ok"
