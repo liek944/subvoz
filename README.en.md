@@ -1,6 +1,6 @@
 # Mirada
 
-**A teleprompter for Linux.** Mirada shows your script in a strip at the top edge of the screen, right under the webcam, so you can read while keeping eye contact. The text scrolls while you speak and stops when you pause.
+**A teleprompter for Linux** (and macOS, [experimental](#macos-experimental)). Mirada shows your script in a strip at the top edge of the screen, right under the webcam, so you can read while keeping eye contact. The text scrolls while you speak and stops when you pause.
 
 [Español](README.md) · [MIT](LICENSE) license
 
@@ -63,6 +63,25 @@ System libraries: PortAudio (for voice tracking) and `xcb-cursor` (for Qt).
 
 Uninstall with `bash uninstall.sh`. Add `--purge` to also delete `~/.config/mirada`.
 
+### macOS (experimental)
+
+Mirada runs on macOS from source; there's no `.app` yet. To install it:
+
+```bash
+brew install uv
+uv tool install git+https://github.com/jleiva831/mirada.git
+mirada
+```
+
+`pipx install git+https://github.com/jleiva831/mirada.git` works too. You don't need to install PortAudio: the macOS build of `sounddevice` already bundles it.
+
+- **Microphone:** the first time, macOS asks the app you launched Mirada from (Terminal, iTerm…) for microphone access. If you denied it, turn it on in *System Settings → Privacy & Security → Microphone*.
+- **Remote control:** if the macOS firewall is on, turning on the remote control shows *Do you want the application “Python” to accept incoming network connections?* Choose *Allow*, or your phone won't be able to connect.
+- **Menu bar:** with *Over panel*, the notch sits on top of the menu bar, as close to the camera as possible. With *Below top panel* it sits just under it.
+- The menu bar shows the app as “Python”.
+
+Tested on a MacBook Air without a notch on macOS 26: prompter, voice with the built-in mic, settings, editor and remote control from the same Mac. Not yet tested on a Mac with a notch, with full-screen apps, or with the remote control from a phone. If you try it, let us know how it went in an issue.
+
 ## Usage
 
 Open **Mirada** from the menu or run `mirada`. Write or paste your script, then press **▶ Start prompter** (Ctrl+Enter).
@@ -91,7 +110,7 @@ In **Settings** you can pick the interface language, which monitor the prompter 
 
 - **Wayland:** Mirada runs through XWayland so it can stay pinned on top. Set `MIRADA_WAYLAND=1` to force native Wayland, which may lose always-on-top.
 - **Screen sharing:** Linux has no standard way to hide a window from captures. Share a single window instead of the whole screen.
-- **Voice:** **By volume** mode (default) detects speech from microphone loudness; in a noisy room, use **Settings → Calibrate with 3 s of silence** or a headset. With the optional `speech` extra and **By words (offline)** mode, Mirada follows your actual spoken words in English or Spanish using local models stored in `~/.local/share/mirada/models/` so background noise and off-script chatter won't advance the script.
+- **Voice:** **By volume** mode (default) detects speech from microphone loudness; in a noisy room, use **Settings → Calibrate with 3 s of silence** or a headset (if people are talking around you in a café or open office, calibration isn't enough because their chatter is as loud as your voice on a laptop mic — use a mic close to your mouth and calibrate with it). With the optional `speech` extra and **By words (offline)** mode, Mirada follows your actual spoken words in English or Spanish using local models stored in `~/.local/share/mirada/models/` so background noise and off-script chatter won't advance the script.
 
 ## Development
 

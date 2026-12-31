@@ -120,6 +120,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "status.remote": (" · Remoto: {url}", " · Remote: {url}"),
     "status.remote_error": (" · Error remoto: {err}", " · Remote error: {err}"),
     "status.no_audio": (" · Sin audio (instala PortAudio)", " · No audio (install PortAudio)"),
+    "emoji.unavailable": (
+        "no se pueden mostrar emoji en color en este sistema",
+        "color emoji cannot be displayed on this system",
+    ),
     "settings.title": ("Ajustes de Mirada", "Mirada Settings"),
     "settings.language": ("Idioma", "Language"),
     "settings.mode": ("Modo", "Mode"),

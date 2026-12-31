@@ -2,6 +2,11 @@
 
 ## Sin publicar
 
+- **macOS (experimental)**: el notch puede ponerse sobre la barra de menú y ya no desaparece al cambiar de app. Instalación con `uv tool install` o `pipx`; ver el README.
+- **Control remoto con VPN**: muestra la IP de la red local (Wi-Fi/Ethernet) en lugar del túnel VPN (Tailscale, WireGuard) o puentes virtuales cuando hay una VPN activa.
+- **Emoji en color** en el prompter y en el editor, por ejemplo como recordatorios visuales (🙂 sonreír, ⏸️ pausa). En Fedora 43+ y otros sistemas con la fuente de emoji COLRv1 salían como espacios en blanco: el Qt incluido no sabe dibujar ese formato. Ahora Mirada lo detecta al arrancar y usa una copia incluida de Noto Color Emoji (OFL-1.1); donde los emoji del sistema ya funcionan no cambia nada.
+- **Registro de fallos**: si Mirada se cierra por un error interno, la traza queda en `~/.local/state/mirada/crash.log`, para poder adjuntarla en un *issue*.
+- Requiere PySide6 6.9 o superior (los instaladores ya lo traen).
 - **Seguimiento por palabras sin conexión (opcional)**: nuevo modo *Por palabras (sin conexión)* en Ajustes mediante `sherpa-onnx` (`pip install 'mirada[speech]'` o `bash install.sh --speech`), que alinea el texto hablado con el guion ignorando ruidos de fondo o comentarios fuera de guion y mantiene el modo *Por volumen* como opción predeterminada y respaldo automático.
 - **Gestor de modelos EN/ES en Ajustes**: descarga bajo demanda de modelos locales de inglés (55 MB) y español (119 MB) en `~/.local/share/mirada/models/` con verificación SHA-256, barra de progreso, cancelación y eliminación.
 
