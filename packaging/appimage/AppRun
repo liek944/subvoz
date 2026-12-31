@@ -40,4 +40,4 @@ for directory in "$library_dir/fallback/"*; do
 done
 
 export LD_LIBRARY_PATH="$bundle_path${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$appdir/usr/python/bin/python3" -I -B -m mirada "$@"
+exec "$appdir/usr/python/bin/python3" -I -B -m subvoz "$@"

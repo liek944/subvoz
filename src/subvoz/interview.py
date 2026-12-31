@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .aligner import normalize_word, word_similarity
-from .config import interview_deck_file
+from .config import interview_deck_file, migrate_legacy_config
 from .i18n import tr
 
 DECK_VERSION = 1
@@ -508,6 +508,8 @@ def sanitize_deck(raw: object, lang: str = "es") -> InterviewDeck:
 
 
 def load_deck(lang: str = "es", path: Path | None = None) -> InterviewDeck:
+    if path is None:
+        migrate_legacy_config()
     target = path or interview_deck_file()
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))

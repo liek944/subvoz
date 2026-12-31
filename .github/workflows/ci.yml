@@ -55,7 +55,7 @@ jobs:
         run: |
           python - <<'EOF'
           from PySide6.QtWidgets import QApplication, QWidget
-          from mirada.macos import float_above_menu_bar
+          from subvoz.macos import float_above_menu_bar
           app = QApplication([])
           assert float_above_menu_bar(QWidget()) is False
           EOF
@@ -79,7 +79,7 @@ jobs:
           shellcheck "${files[@]}"
       - name: Version and tag
         run: |
-          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/mirada/__init__.py)"
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/subvoz/__init__.py)"
           test -n "$version"
           echo "Version: $version"
           if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
@@ -91,10 +91,10 @@ jobs:
       - name: Desktop entry and AppStream metadata
         run: |
           sudo apt-get install -y --no-install-recommends appstream desktop-file-utils
-          desktop-file-validate data/mirada.desktop
-          appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml
-          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/mirada/__init__.py)"
-          latest="$(grep -m1 -o '<release version="[^"]*"' data/io.github.jleiva831.mirada.metainfo.xml | cut -d '"' -f 2)"
+          desktop-file-validate data/subvoz.desktop
+          appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/subvoz/__init__.py)"
+          latest="$(grep -m1 -o '<release version="[^"]*"' data/io.github.liek944.subvoz.metainfo.xml | cut -d '"' -f 2)"
           if [ "$latest" != "$version" ]; then
             echo "The latest <release> in the metainfo is $latest, but the version is $version" >&2
             exit 1

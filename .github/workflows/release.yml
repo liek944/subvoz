@@ -33,10 +33,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read version from src/mirada/__init__.py
+      - name: Read version from src/subvoz/__init__.py
         id: version
         run: |
-          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/mirada/__init__.py)"
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/subvoz/__init__.py)"
           if [ -z "$version" ]; then echo "Version not found" >&2; exit 1; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
@@ -48,11 +48,11 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ "$TAG" != "v$VERSION" ]; then
-            echo "Tag $TAG does not match version $VERSION in src/mirada/__init__.py" >&2
+            echo "Tag $TAG does not match version $VERSION in src/subvoz/__init__.py" >&2
             exit 1
           fi
-          if ! grep -q "<release version=\"$VERSION\"" data/io.github.jleiva831.mirada.metainfo.xml; then
-            echo "data/io.github.jleiva831.mirada.metainfo.xml has no <release> for $VERSION" >&2
+          if ! grep -q "<release version=\"$VERSION\"" data/io.github.liek944.subvoz.metainfo.xml; then
+            echo "data/io.github.liek944.subvoz.metainfo.xml has no <release> for $VERSION" >&2
             exit 1
           fi
 
@@ -84,22 +84,22 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           ls -l dist
-          test -s "dist/mirada_${VERSION}_amd64.deb"
-          test -s "dist/Mirada-${VERSION}-x86_64.AppImage"
-          test -s "dist/Mirada-${VERSION}-x86_64.AppImage.zsync"
-          "dist/Mirada-${VERSION}-x86_64.AppImage" --appimage-updateinformation | grep -qx 'gh-releases-zsync|jleiva831|mirada|latest|Mirada-\*x86_64.AppImage.zsync'
+          test -s "dist/subvoz_${VERSION}_amd64.deb"
+          test -s "dist/Subvoz-${VERSION}-x86_64.AppImage"
+          test -s "dist/Subvoz-${VERSION}-x86_64.AppImage.zsync"
+          "dist/Subvoz-${VERSION}-x86_64.AppImage" --appimage-updateinformation | grep -qx 'gh-releases-zsync|liek944|subvoz|latest|Subvoz-\*x86_64.AppImage.zsync'
           test -s dist/THIRD-PARTY-NOTICES-deb.txt
           test -s dist/THIRD-PARTY-NOTICES-AppImage.txt
 
       - name: Test .deb
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: packaging/test/test-deb.sh "dist/mirada_${VERSION}_amd64.deb"
+        run: packaging/test/test-deb.sh "dist/subvoz_${VERSION}_amd64.deb"
 
       - name: Test AppImage
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: packaging/test/test-appimage.sh "dist/Mirada-${VERSION}-x86_64.AppImage"
+        run: packaging/test/test-appimage.sh "dist/Subvoz-${VERSION}-x86_64.AppImage"
 
       - name: Checksums
         working-directory: dist
@@ -107,7 +107,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mirada-packages
+          name: subvoz-packages
           path: |
             dist/*.deb
             dist/*.AppImage
@@ -127,7 +127,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: mirada-packages
+          name: subvoz-packages
           path: dist
 
       - name: Verify checksums

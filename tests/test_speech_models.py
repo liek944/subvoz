@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from mirada import speech_models
-from mirada.speech_models import (
+from subvoz import speech_models
+from subvoz.speech_models import (
     MODELS,
     DownloadCancelled,
     ModelSpec,
@@ -21,6 +21,7 @@ from mirada.speech_models import (
     delete_model,
     download_model,
     is_model_installed,
+    migrate_legacy_models,
     model_path,
     models_dir,
     resolve_speech_lang,
@@ -82,7 +83,7 @@ def _write_malicious_tar_bz2(path: Path, build_fn) -> None:
 
 def test_catalog_and_lang_resolution(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
-    assert models_dir() == tmp_path / "xdg" / "mirada" / "models"
+    assert models_dir() == tmp_path / "xdg" / "subvoz" / "models"
 
     assert set(MODELS.keys()) == {"en", "es"}
     for lang, spec in MODELS.items():
@@ -387,3 +388,28 @@ def test_https_only_redirect_handler_and_opener(tmp_path, monkeypatch):
     assert installed == model_path("en")
     assert is_model_installed("en") is True
     assert any(isinstance(h, _HttpsOnlyRedirectHandler) for h in seen_handlers)
+
+
+def test_migrate_legacy_models_once_non_destructive(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    spec = MODELS["en"]
+    legacy_dir = tmp_path / "xdg" / "mirada" / "models" / spec.id
+    legacy_dir.mkdir(parents=True)
+    for fname in (spec.encoder, spec.decoder, spec.joiner, spec.tokens):
+        (legacy_dir / fname).write_bytes(f"legacy-{fname}".encode())
+    (legacy_dir / "ignored.txt").write_text("skip", encoding="utf-8")
+
+    # Primera comprobación: copia una sola vez los archivos requeridos sin borrar el legado.
+    assert is_model_installed("en") is True
+    new_dir = model_path("en")
+    assert new_dir == tmp_path / "xdg" / "subvoz" / "models" / spec.id
+    for fname in (spec.encoder, spec.decoder, spec.joiner, spec.tokens):
+        assert (new_dir / fname).read_bytes() == f"legacy-{fname}".encode()
+    assert not (new_dir / "ignored.txt").exists()
+    assert legacy_dir.is_dir()
+
+    # Si el usuario elimina el modelo en Subvoz, no se vuelve a copiar desde el directorio legado.
+    delete_model("en")
+    assert migrate_legacy_models() == []
+    assert is_model_installed("en") is False
+    assert legacy_dir.is_dir()

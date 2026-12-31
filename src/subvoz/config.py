@@ -9,12 +9,62 @@ from pathlib import Path
 
 from .i18n import LANG_CODES, tr
 
-APP = "Mirada"
+APP = "Subvoz"
+
+_LEGACY_FILES: tuple[str, ...] = ("config.json", "guion.md", "interview_deck.json")
+
+
+def _xdg_config_base() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
 
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "mirada"
+    return _xdg_config_base() / "subvoz"
+
+
+def _legacy_config_dir() -> Path:
+    return _xdg_config_base() / "mirada"
+
+
+def migrate_legacy_config() -> bool:
+    """Copia una sola vez (sin borrar) los archivos heredados de ~/.config/mirada."""
+    dst = config_dir()
+    if dst.exists():
+        return False
+    src = _legacy_config_dir()
+    if not src.is_dir() or src.is_symlink():
+        return False
+
+    candidates = [name for name in _LEGACY_FILES if (src / name).is_file() and not (src / name).is_symlink()]
+    if not candidates:
+        return False
+
+    copied = False
+    try:
+        dst.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(dst, 0o700)
+    except OSError:
+        return False
+
+    for name in candidates:
+        target = dst / name
+        tmp = dst / f".{name}.migrate.tmp"
+        try:
+            data = (src / name).read_bytes()
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                f = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with f:
+                f.write(data)
+            tmp.replace(target)
+            copied = True
+        except OSError:
+            tmp.unlink(missing_ok=True)
+    return copied
 
 
 def config_file() -> Path:
@@ -139,6 +189,7 @@ def sanitize(raw: object) -> dict:
 
 
 def load_conf() -> dict:
+    migrate_legacy_config()
     try:
         raw = json.loads(config_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):

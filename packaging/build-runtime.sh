@@ -40,7 +40,7 @@ for executable in "$stage/python/bin/"*; do
         rm -f -- "$executable"
     fi
 done
-rm -f -- "$site_packages"/mirada-*.dist-info/direct_url.json
+rm -f -- "$site_packages"/subvoz-*.dist-info/direct_url.json
 find "$stage/python" -type d -name __pycache__ -prune -exec rm -rf -- {} +
 
 "$stage/python/bin/python3" -IB - "$stage" "$repo_root" "$stdlib" <<'PY'
@@ -89,9 +89,9 @@ def public_repository_url(remote):
 
 
 repository_url = (
-    public_repository_url(os.environ.get("MIRADA_SOURCE_URL", ""))
+    public_repository_url(os.environ.get("SUBVOZ_SOURCE_URL", ""))
     or public_repository_url(git_read("remote", "get-url", "origin"))
-    or "https://github.com/jleiva831/mirada"
+    or "https://github.com/liek944/subvoz"
 )
 commit = git_read("rev-parse", "HEAD")
 dirty = " (dirty working tree)" if commit and git_read("status", "--porcelain") else ""
@@ -103,7 +103,7 @@ shutil.copyfile(stdlib / "LICENSE.txt", python_licenses / "LICENSE.txt")
 python_version = ".".join(map(str, sys.version_info[:3]))
 python_build = (stage / "python" / "BUILD").read_text().strip()
 notices = [
-    "Mirada third-party notices",
+    "Subvoz third-party notices",
     "",
     "The source code corresponding to the distributed versions is available at",
     "the links below. License and copyright texts are under licenses/.",
@@ -124,7 +124,7 @@ for dist in sorted(metadata.distributions(), key=lambda item: item.metadata["Nam
     if not license_id or "\n" in license_id:
         license_id = "See included license texts"
     notices.append(f"- {name}=={version} ({license_id})")
-    if name.lower() == "mirada":
+    if name.lower() == "subvoz":
         notices.append(f"  Repository: {repository_url}")
         if commit:
             notices.append(f"  Build commit: {commit}{dirty}")

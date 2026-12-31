@@ -368,7 +368,7 @@ class SettingsDialog(QDialog):
             target=self._run_download,
             args=(lang, cancel),
             daemon=True,
-            name="mirada-model-download",
+            name="subvoz-model-download",
         ).start()
 
     def _run_download(self, lang: str, cancel: threading.Event) -> None:

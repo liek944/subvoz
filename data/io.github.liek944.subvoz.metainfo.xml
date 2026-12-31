@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.liek944.subvoz</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>Subvoz</name>
+  <summary>Under-webcam teleprompter and interview cue-card HUD with offline voice tracking</summary>
+  <summary xml:lang="es">Teleprompter y tarjetas de entrevista bajo la cámara con seguimiento por voz sin conexión</summary>
+
+  <developer id="io.github.liek944">
+    <name>liek944</name>
+  </developer>
+
+  <description>
+    <p>
+      Subvoz sits directly under your webcam so you keep natural eye contact while
+      speaking on camera. Switch between classic voice-following Teleprompter mode
+      and an Interview cue-card HUD with multi-tab STAR story decks, competency tags,
+      pacing timers, stealth hide, and a local Wi-Fi phone remote.
+    </p>
+    <p xml:lang="es">
+      Subvoz se sitúa justo bajo tu cámara para que mantengas contacto visual natural
+      al hablar. Alterna entre el modo Teleprompter clásico con seguimiento por voz y
+      un modo Entrevista con pestañas de tarjetas STAR aisladas, etiquetas de
+      competencia, temporizador de respuesta, ocultado instantáneo y control remoto
+      local desde tu teléfono.
+    </p>
+    <ul>
+      <li>Notch mode under the webcam or a movable floating window</li>
+      <li xml:lang="es">Modo notch bajo la cámara o ventana flotante</li>
+      <li>Offline voice tracking by volume or local EN/ES word and beat recognition</li>
+      <li xml:lang="es">Seguimiento por voz sin conexión por volumen o reconocimiento local de palabras y puntos EN/ES</li>
+      <li>Dual-mode Interview HUD with multi-tab STAR cards, tag matrix, beat stepper, pacing timer, and stealth hide</li>
+      <li xml:lang="es">Modo Entrevista con pestañas de tarjetas STAR, filtro por etiquetas, vista paso a paso, temporizador y ocultado instantáneo</li>
+      <li>Authenticated local Wi-Fi phone remote with live tab/card search</li>
+      <li xml:lang="es">Control remoto autenticado por Wi-Fi local con búsqueda de pestañas y tarjetas</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">subvoz.desktop</launchable>
+
+  <url type="homepage">https://github.com/liek944/subvoz</url>
+  <url type="bugtracker">https://github.com/liek944/subvoz/issues</url>
+  <url type="vcs-browser">https://github.com/liek944/subvoz</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Subvoz under the webcam</caption>
+      <caption xml:lang="es">Subvoz bajo la webcam</caption>
+      <image>https://raw.githubusercontent.com/liek944/subvoz/main/docs/img/hero.png</image>
+    </screenshot>
+  </screenshots>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+  <keywords>
+    <keyword>teleprompter</keyword>
+    <keyword>prompter</keyword>
+    <keyword>interview</keyword>
+    <keyword>cue-cards</keyword>
+    <keyword>script</keyword>
+    <keyword xml:lang="es">guion</keyword>
+    <keyword xml:lang="es">entrevista</keyword>
+  </keywords>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-31">
+      <description>
+        <p>Initial Subvoz release (forked and evolved from Mirada): bilingual ES/EN desktop UI, offline streaming word-tracking teleprompter, dual-mode Interview cue-card HUD with multi-tab STAR builder, competency tag matrix, beat stepper, pacing timer, offline voice beat check-off, stealth hide, local Wi-Fi phone cockpit, and one-time non-destructive migration from ~/.config/mirada.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the Mirada AppImage in containers that have no Python and no Qt.
+# Tests the Subvoz AppImage in containers that have no Python and no Qt.
 # Usage: packaging/test/test-appimage.sh <path-to.AppImage> [image...]
 # PACKAGING_STRICT=1 (CI): every image must pass; a skipped image or a failed pull counts as FAIL.
 set -uo pipefail
@@ -15,10 +15,10 @@ APPIMAGE="$(realpath "$1")"
 shift
 if [ $# -gt 0 ]; then IMAGES=("$@"); else IMAGES=("${DEFAULT_IMAGES[@]}"); fi
 
-# Expected version from the file name Mirada-<version>-x86_64.AppImage (empty if it does not match).
+# Expected version from the file name Subvoz-<version>-x86_64.AppImage (empty if it does not match).
 EXPECTED_VERSION=""
 name="$(basename "$APPIMAGE")"
-if [[ "$name" =~ ^Mirada-([0-9][^-]*)-x86_64\.AppImage$ ]]; then EXPECTED_VERSION="${BASH_REMATCH[1]}"; fi
+if [[ "$name" =~ ^Subvoz-([0-9][^-]*)-x86_64\.AppImage$ ]]; then EXPECTED_VERSION="${BASH_REMATCH[1]}"; fi
 
 read -r -d '' INNER <<'INNER_EOF' || true
 set -u
@@ -57,8 +57,8 @@ as_tester() { su tester -s /bin/bash -c "cd /home/tester && $*"; }
 step "--appimage-extract-and-run --version"
 VERSION_OUT="$(as_tester "./app.AppImage --appimage-extract-and-run --version" 2>&1)" || fail "--version exited non-zero: $VERSION_OUT"
 echo "$VERSION_OUT"
-case "$VERSION_OUT" in "mirada "[0-9]*) ;; *) fail "unexpected version output: $VERSION_OUT" ;; esac
-if [ -n "${EXPECTED_VERSION:-}" ] && [ "$VERSION_OUT" != "mirada $EXPECTED_VERSION" ]; then
+case "$VERSION_OUT" in "subvoz "[0-9]*) ;; *) fail "unexpected version output: $VERSION_OUT" ;; esac
+if [ -n "${EXPECTED_VERSION:-}" ] && [ "$VERSION_OUT" != "subvoz $EXPECTED_VERSION" ]; then
   fail "version output '$VERSION_OUT' does not match AppImage version '$EXPECTED_VERSION'"
 fi
 
@@ -67,10 +67,10 @@ as_tester "./app.AppImage --appimage-extract" >/dev/null 2>&1 || fail "--appimag
 ROOT=/home/tester/squashfs-root
 PY="$ROOT/usr/python/bin/python3"
 [ -x "$PY" ] || fail "bundled python missing at $PY"
-[ -f "$ROOT/usr/share/metainfo/io.github.jleiva831.mirada.metainfo.xml" ] || fail "AppStream metainfo missing"
+[ -f "$ROOT/usr/share/metainfo/io.github.liek944.subvoz.metainfo.xml" ] || fail "AppStream metainfo missing"
 
 step "License documentation"
-DOC="$ROOT/usr/share/doc/mirada"
+DOC="$ROOT/usr/share/doc/subvoz"
 [ -s "$DOC/THIRD-PARTY-NOTICES.txt" ] || fail "$DOC/THIRD-PARTY-NOTICES.txt missing or empty"
 [ -d "$DOC/licenses" ] || fail "$DOC/licenses missing"
 [ -n "$(find "$DOC/licenses" -type f -size +0c 2>/dev/null | head -n1)" ] || fail "$DOC/licenses has no non-empty file"
@@ -78,7 +78,7 @@ echo "ok: THIRD-PARTY-NOTICES.txt and $(find "$DOC/licenses" -type f -size +0c |
 
 step "Launcher isolation (cwd and PYTHONPATH must not be able to shadow the app)"
 mkdir -p /tmp/evil
-echo 'raise SystemExit("EVIL")' > /tmp/evil/mirada.py
+echo 'raise SystemExit("EVIL")' > /tmp/evil/subvoz.py
 chmod -R a+rX /tmp/evil
 ISO_OUT="$(su tester -s /bin/bash -c "cd /tmp/evil && PYTHONPATH=/tmp/evil /home/tester/app.AppImage --appimage-extract-and-run --version" 2>&1)"
 echo "$ISO_OUT"
@@ -109,7 +109,7 @@ PA="$(find "$ROOT" -name 'libportaudio.so*' 2>/dev/null | head -n1)"
 echo "bundled: $PA"
 
 audio_probe() { # prints "<AUDIO_OK> <AUDIO_ERR>" using the bundled python
-  as_tester "LD_LIBRARY_PATH=$ROOT/usr/lib $PY -I -c 'import mirada.audio as a; print(a.AUDIO_OK, a.AUDIO_ERR)'" 2>&1
+  as_tester "LD_LIBRARY_PATH=$ROOT/usr/lib $PY -I -c 'import subvoz.audio as a; print(a.AUDIO_OK, a.AUDIO_ERR)'" 2>&1
 }
 
 step "Voice tracking without ALSA/JACK in the container: must degrade cleanly"

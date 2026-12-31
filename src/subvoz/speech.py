@@ -138,7 +138,7 @@ class WordTracker:
             target=self._worker,
             args=(self._recognizer,),
             daemon=True,
-            name="mirada-speech",
+            name="subvoz-speech",
         )
         self._thread.start()
         return True

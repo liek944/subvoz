@@ -6,7 +6,7 @@ import pytest
 
 QtCore = pytest.importorskip("PySide6.QtCore")
 
-from mirada.remote import RemoteBridge, is_lan, pick_lan_ip  # noqa: E402
+from subvoz.remote import RemoteBridge, is_lan, pick_lan_ip  # noqa: E402
 
 TOKEN = "t" * 22
 
@@ -33,7 +33,7 @@ def test_rejects_without_token(bridge):
 
 
 def test_page_and_state(bridge):
-    assert b"Mirada" in _req(f"{bridge.base}/?t={TOKEN}").read()
+    assert b"Subvoz" in _req(f"{bridge.base}/?t={TOKEN}").read()
     bridge.state["speed"] = 42
     assert json.loads(_req(f"{bridge.base}/api/state?t={TOKEN}").read())["speed"] == 42
 
@@ -85,11 +85,11 @@ def test_port_conflict_sets_error_not_url(bridge):
 def test_page_disconnect_notice_localized(bridge):
     page_es = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
     assert "if(!r.ok)throw 0;" in page_es
-    assert json.dumps("Sin conexión con Mirada") in page_es
+    assert json.dumps("Sin conexión con Subvoz") in page_es
 
     bridge.lang = "en"
     page_en = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
-    assert json.dumps("Disconnected from Mirada") in page_en
+    assert json.dumps("Disconnected from Subvoz") in page_en
 
 
 def test_is_lan():

@@ -1022,8 +1022,8 @@ class MainWindow(QMainWindow):
 
 
 def app_icon() -> QIcon:
-    bundled = Path(__file__).with_name("mirada.svg")
-    icon = QIcon.fromTheme("mirada")
+    bundled = Path(__file__).with_name("subvoz.svg")
+    icon = QIcon.fromTheme("subvoz")
     if icon.isNull() and bundled.exists():
         icon = QIcon(str(bundled))
     return icon if not icon.isNull() else QIcon.fromTheme("accessories-text-editor")
@@ -1033,7 +1033,7 @@ def setup_platform() -> None:
     """En Wayland, Qt no puede posicionar ventanas ni mantenerlas encima;
     XWayland (xcb) sí, así que se usa por defecto."""
     if (os.environ.get("WAYLAND_DISPLAY") and "QT_QPA_PLATFORM" not in os.environ
-            and os.environ.get("MIRADA_WAYLAND") != "1"):
+            and os.environ.get("SUBVOZ_WAYLAND") != "1"):
         os.environ["QT_QPA_PLATFORM"] = "xcb"
 
 
@@ -1042,11 +1042,11 @@ _crash_log = None
 
 def enable_crash_log() -> None:
     """Si Qt se cae con un error nativo, el escritorio solo dice «se cerró inesperadamente».
-    Así al menos queda la traza de Python en ~/.local/state/mirada/crash.log."""
+    Así al menos queda la traza de Python en ~/.local/state/subvoz/crash.log."""
     global _crash_log
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     try:
-        d = Path(base) / "mirada"
+        d = Path(base) / "subvoz"
         d.mkdir(parents=True, exist_ok=True)
         _crash_log = open(d / "crash.log", "a", encoding="utf-8")  # queda abierto toda la sesión
         faulthandler.enable(_crash_log)
@@ -1056,7 +1056,7 @@ def enable_crash_log() -> None:
 
 def main():
     if "--version" in sys.argv:
-        print(f"mirada {__version__}")
+        print(f"subvoz {__version__}")
         return
     if "--help" in sys.argv or "-h" in sys.argv:
         print(tr(load_conf()["language"], "cli.usage"))
@@ -1065,9 +1065,9 @@ def main():
     enable_crash_log()
     app = QApplication(sys.argv)
     if ensure_emoji_font() == "none":
-        print(f"mirada: {tr(load_conf()['language'], 'emoji.unavailable')}", file=sys.stderr)
+        print(f"subvoz: {tr(load_conf()['language'], 'emoji.unavailable')}", file=sys.stderr)
     app.setApplicationName(APP)
-    app.setDesktopFileName("mirada")
+    app.setDesktopFileName("subvoz")
     app.setApplicationVersion(__version__)
     app.setWindowIcon(app_icon())
     w = MainWindow()

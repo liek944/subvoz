@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/subvoz/python/bin/python3 -I -B -m subvoz "$@"

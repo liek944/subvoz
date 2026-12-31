@@ -1,2 +1,0 @@
-#!/bin/sh
-exec /opt/mirada/python/bin/python3 -I -B -m mirada "$@"

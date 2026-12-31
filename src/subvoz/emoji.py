@@ -8,7 +8,7 @@ se carga la versión CBDT incluida en ``fonts/``. En los sistemas donde el emoji
 sale en color no se carga nada.
 
 La fuente incluida es Noto Color Emoji (CBDT, OFL-1.1) con la familia renombrada a
-«Mirada Emoji»: si se llamara igual que la del sistema, Qt seguiría usando la que
+«Subvoz Emoji»: si se llamara igual que la del sistema, Qt seguiría usando la que
 ya resolvió durante la prueba.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-BUNDLED_FONT = Path(__file__).with_name("fonts") / "MiradaEmoji.ttf"
+BUNDLED_FONT = Path(__file__).with_name("fonts") / "SubvozEmoji.ttf"
 PROBE = "\U0001F600"  # 😀
 
 

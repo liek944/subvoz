@@ -15,8 +15,8 @@ def qapp():
 
 def test_main_window_and_prompter(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    from mirada.app import MainWindow
-    from mirada.settings import SettingsDialog
+    from subvoz.app import MainWindow
+    from subvoz.settings import SettingsDialog
 
     w = MainWindow()
     w.conf["voice"] = False
@@ -31,7 +31,7 @@ def test_main_window_and_prompter(qapp, tmp_path, monkeypatch):
     SettingsDialog(w.conf, w).apply()
     w.stop_prompter()
     w.close()
-    assert (tmp_path / "mirada" / "config.json").exists()
+    assert (tmp_path / "subvoz" / "config.json").exists()
 
 
 def test_camera_keys_and_battery_timer(qapp, tmp_path, monkeypatch):
@@ -39,8 +39,8 @@ def test_camera_keys_and_battery_timer(qapp, tmp_path, monkeypatch):
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QGuiApplication, QKeyEvent
 
-    from mirada.app import MainWindow
-    from mirada.prompter import FPS_IDLE, FPS_MOVING
+    from subvoz.app import MainWindow
+    from subvoz.prompter import FPS_IDLE, FPS_MOVING
 
     w = MainWindow()
     w.conf.update(voice=False, mode="notch", camera_x_pct=50, countdown=0)
@@ -69,7 +69,7 @@ def test_camera_keys_and_battery_timer(qapp, tmp_path, monkeypatch):
     assert p.timer.interval() == FPS_MOVING
 
     # el ajuste muestra la pantalla y no rompe al aplicar
-    from mirada.settings import SettingsDialog
+    from subvoz.settings import SettingsDialog
     d = SettingsDialog(w.conf, w)
     assert d.screen_box.count() >= 2
     d.cam_preset.setCurrentIndex(d.cam_preset.findData("right"))
@@ -82,8 +82,8 @@ def test_camera_keys_and_battery_timer(qapp, tmp_path, monkeypatch):
 
 def test_calibration_flow(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    from mirada import settings as st
-    from mirada.config import load_conf
+    from subvoz import settings as st
+    from subvoz.config import load_conf
 
     def fake_start(self, device=""):
         self.stream = object()
@@ -116,8 +116,8 @@ def test_calibration_flow(qapp, tmp_path, monkeypatch):
 
 def test_switch_language_to_english(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    from mirada.app import MainWindow
-    from mirada.settings import SettingsDialog
+    from subvoz.app import MainWindow
+    from subvoz.settings import SettingsDialog
 
     w = MainWindow()
     w.conf["voice"] = False
@@ -135,7 +135,7 @@ def test_switch_language_to_english(qapp, tmp_path, monkeypatch):
 
     # Reopening Settings shows English UI
     d_en = SettingsDialog(w.conf, w)
-    assert d_en.windowTitle() == "Mirada Settings"
+    assert d_en.windowTitle() == "Subvoz Settings"
     assert d_en.mode.itemText(1) == "Floating window"
 
     # Switching back does not overwrite user-edited text
@@ -155,9 +155,9 @@ def test_prompter_disconnects_screen_signals_on_close(qapp, tmp_path, monkeypatc
     from PySide6.QtCore import QRect
     from PySide6.QtGui import QGuiApplication
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -186,9 +186,9 @@ def test_prompter_disconnects_screen_signals_on_close(qapp, tmp_path, monkeypatc
 
 
 def test_prompter_build_doc_rejects_and_escapes_bad_colors(qapp, tmp_path, monkeypatch):
-    from mirada.audio import VoiceMeter
-    from mirada.config import DEFAULTS, load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import DEFAULTS, load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -208,10 +208,10 @@ def test_prompter_build_doc_rejects_and_escapes_bad_colors(qapp, tmp_path, monke
 
 
 def test_no_screen_guards_and_notch_height_range(qapp, tmp_path, monkeypatch):
-    from mirada import prompter as pr
-    from mirada import settings as st
-    from mirada.audio import VoiceMeter
-    from mirada.config import RANGES, load_conf
+    from subvoz import prompter as pr
+    from subvoz import settings as st
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import RANGES, load_conf
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -241,8 +241,8 @@ def test_no_screen_guards_and_notch_height_range(qapp, tmp_path, monkeypatch):
 def test_atomic_dirty_autosave(qapp, tmp_path, monkeypatch):
     from pathlib import Path
 
-    from mirada.app import MainWindow
-    from mirada.config import script_file
+    from subvoz.app import MainWindow
+    from subvoz.config import script_file
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     replaces: list[tuple[Path, Path]] = []
@@ -287,7 +287,7 @@ def test_atomic_dirty_autosave(qapp, tmp_path, monkeypatch):
 
 
 def test_file_io_errors_show_localized_warning(qapp, tmp_path, monkeypatch):
-    from mirada import app as app_mod
+    from subvoz import app as app_mod
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     warnings_shown: list[tuple[str, str]] = []
@@ -321,7 +321,7 @@ def test_file_io_errors_show_localized_warning(qapp, tmp_path, monkeypatch):
 
 
 def test_open_settings_updates_live_voice(qapp, tmp_path, monkeypatch):
-    from mirada import app as app_mod
+    from subvoz import app as app_mod
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     w = app_mod.MainWindow()
@@ -383,9 +383,9 @@ def test_prompter_scroll_clamped_to_max_offset(qapp, tmp_path, monkeypatch):
 
     from PySide6.QtCore import QPoint
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -417,7 +417,7 @@ def test_prompter_scroll_clamped_to_max_offset(qapp, tmp_path, monkeypatch):
 
 
 def test_state_timer_gated_by_remote(qapp, tmp_path, monkeypatch):
-    from mirada.app import MainWindow
+    from subvoz.app import MainWindow
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     w = MainWindow()
@@ -454,7 +454,7 @@ def test_state_timer_gated_by_remote(qapp, tmp_path, monkeypatch):
 def test_remote_port_error_shown_as_error_not_url(qapp, tmp_path, monkeypatch):
     import socket
 
-    from mirada import app as app_mod
+    from subvoz import app as app_mod
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     infos: list[tuple[str, str]] = []
@@ -500,9 +500,9 @@ def test_prompter_fade_clipped_to_rounded_corners(qapp, tmp_path, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     for mode, height in (("notch", 60), ("notch", 150), ("floating", 200)):
@@ -546,9 +546,9 @@ def test_prompter_word_tracking_eases_to_word_and_syncs_manual_seek(qapp, tmp_pa
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
     from PySide6.QtGui import QEnterEvent, QKeyEvent
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import FPS_MOVING, FPS_VOICE, Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import FPS_MOVING, FPS_VOICE, Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -732,9 +732,9 @@ def test_prompter_word_tracking_handles_empty_and_heading_only_scripts(qapp, tmp
 
     from PySide6.QtCore import QPoint
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     for script in ("", "# Only heading\n\n# Two"):
@@ -767,9 +767,9 @@ def test_prompter_word_tracking_key_v_resyncs_after_fixed_scroll(qapp, tmp_path,
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -829,7 +829,7 @@ def test_prompter_word_tracking_key_v_resyncs_after_fixed_scroll(qapp, tmp_path,
 def test_words_mode_missing_model_falls_back_honestly_and_live_switches(qapp, tmp_path, monkeypatch):
     import time
 
-    from mirada import app as app_mod
+    from subvoz import app as app_mod
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     w = app_mod.MainWindow()
@@ -998,9 +998,9 @@ def test_settings_dialog_voice_mode_and_cancels_download_on_close(qapp, tmp_path
     import threading
     import time
 
-    from mirada import settings as st
-    from mirada.config import load_conf
-    from mirada.speech_models import DownloadCancelled
+    from subvoz import settings as st
+    from subvoz.config import load_conf
+    from subvoz.speech_models import DownloadCancelled
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
@@ -1126,8 +1126,8 @@ def test_settings_dialog_voice_mode_and_cancels_download_on_close(qapp, tmp_path
 
 
 def test_calibration_cancel_and_restart_ignores_stale_singleshot(qapp, tmp_path, monkeypatch):
-    from mirada import settings as st
-    from mirada.config import load_conf
+    from subvoz import settings as st
+    from subvoz.config import load_conf
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(st, "AUDIO_OK", True)
@@ -1176,9 +1176,9 @@ def test_prompter_manual_jump_and_scroll_survive_relayout(qapp, tmp_path, monkey
 
     from PySide6.QtCore import QPoint
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -1238,9 +1238,9 @@ def test_prompter_manual_jump_and_scroll_survive_relayout(qapp, tmp_path, monkey
 
 
 def test_prompter_word_y_handles_collapsed_spaces_tabs_and_emojis(qapp, tmp_path, monkeypatch):
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -1286,10 +1286,10 @@ def test_interview_prompter_isolated_cards_hotkeys_and_stealth_blank(qapp, tmp_p
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QImage, QKeyEvent
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.interview import InterviewDeck, InterviewTab
-    from mirada.prompter import FPS_IDLE, Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.interview import InterviewDeck, InterviewTab
+    from subvoz.prompter import FPS_IDLE, Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -1374,9 +1374,9 @@ def test_interview_prompter_isolated_cards_hotkeys_and_stealth_blank(qapp, tmp_p
 def test_mainwindow_dual_mode_tabs_remote_and_persistence(qapp, tmp_path, monkeypatch):
     import json
 
-    from mirada import app as app_mod
-    from mirada.config import interview_deck_file
-    from mirada.settings import SettingsDialog
+    from subvoz import app as app_mod
+    from subvoz.config import interview_deck_file
+    from subvoz.settings import SettingsDialog
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     w = app_mod.MainWindow()
@@ -1478,10 +1478,10 @@ def test_interview_stepper_and_answer_timer_prompter(qapp, tmp_path, monkeypatch
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.interview import InterviewDeck, InterviewTab
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.interview import InterviewDeck, InterviewTab
+    from subvoz.prompter import Prompter
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     conf = load_conf()
@@ -1592,8 +1592,8 @@ def test_interview_stepper_and_answer_timer_prompter(qapp, tmp_path, monkeypatch
 def test_mainwindow_star_builder_tag_matrix_and_remote_int02(qapp, tmp_path, monkeypatch):
     import time
 
-    from mirada import app as app_mod
-    from mirada.settings import SettingsDialog
+    from subvoz import app as app_mod
+    from subvoz.settings import SettingsDialog
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     w = app_mod.MainWindow()
@@ -1697,10 +1697,10 @@ def test_interview_prompter_voice_beat_tracking_hud_and_card_switch(qapp, tmp_pa
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
 
-    from mirada.audio import VoiceMeter
-    from mirada.config import load_conf
-    from mirada.interview import BeatMatcher, InterviewDeck, InterviewTab
-    from mirada.prompter import FPS_IDLE, FPS_VOICE, Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.interview import BeatMatcher, InterviewDeck, InterviewTab
+    from subvoz.prompter import FPS_IDLE, FPS_VOICE, Prompter
 
     class _FakeBeatTracker:
         def __init__(self) -> None:
@@ -1823,8 +1823,8 @@ def test_mainwindow_interview_voice_beat_lifecycle_fallback_and_remote(qapp, tmp
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
 
-    from mirada import app as app_mod
-    from mirada.interview import BeatMatcher
+    from subvoz import app as app_mod
+    from subvoz.interview import BeatMatcher
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     w = app_mod.MainWindow()

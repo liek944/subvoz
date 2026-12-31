@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Desinstala Mirada de tu usuario. Con --purge borra también tu configuración y guion.
+# Desinstala Subvoz de tu usuario. Con --purge borra también tu configuración, guion y mazo.
 set -euo pipefail
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-rm -rf "$DATA/mirada"
-rm -f "$HOME/.local/bin/mirada" "$DATA/applications/mirada.desktop" \
-      "$DATA/icons/hicolor/scalable/apps/mirada.svg"
+rm -rf "$DATA/subvoz"
+rm -f "$HOME/.local/bin/subvoz" "$DATA/applications/subvoz.desktop" \
+      "$DATA/icons/hicolor/scalable/apps/subvoz.svg"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$DATA/applications" || true
 if [ "${1:-}" = "--purge" ]; then
-  rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/mirada"
-  echo "Mirada desinstalado (configuración y guion borrados)."
+  rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/subvoz"
+  echo "Subvoz desinstalado (configuración, guion y mazo borrados)."
 else
-  echo "Mirada desinstalado. Tu configuración y guion siguen en ${XDG_CONFIG_HOME:-$HOME/.config}/mirada"
+  echo "Subvoz desinstalado. Tu configuración y datos siguen en ${XDG_CONFIG_HOME:-$HOME/.config}/subvoz"
   echo "(usa --purge para borrarlos)."
 fi

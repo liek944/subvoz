@@ -1,4 +1,4 @@
-from mirada.audio import HOLD_SECONDS, VoiceMeter, calibrate, rms_to_level, sensitivity_for_threshold, threshold_for
+from subvoz.audio import HOLD_SECONDS, VoiceMeter, calibrate, rms_to_level, sensitivity_for_threshold, threshold_for
 
 
 def test_threshold_monotonic_and_clamped():
@@ -104,7 +104,7 @@ def test_audio_sink_forwards_copy_and_is_thread_safe(monkeypatch):
     import pytest
 
     np = pytest.importorskip("numpy")
-    from mirada import audio
+    from subvoz import audio
 
     events: list[str] = []
 

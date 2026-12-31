@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instalador de Mirada — instala en tu usuario (~/.local), sin sudo.
+# Instalador de Subvoz — instala en tu usuario (~/.local), sin sudo.
 set -euo pipefail
 
 SPEECH=0
@@ -8,7 +8,7 @@ for arg in "$@"; do
     --speech) SPEECH=1 ;;
     -h|--help)
       echo "Uso: bash install.sh [--speech]"
-      echo "  --speech  Instala también seguimiento por palabras sin conexión (sherpa-onnx)."
+      echo "  --speech  Instala también seguimiento por palabras y puntos sin conexión (sherpa-onnx)."
       exit 0
       ;;
     *)
@@ -20,14 +20,14 @@ done
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-APPDIR="$DATA/mirada"
+APPDIR="$DATA/subvoz"
 BINDIR="$HOME/.local/bin"
 DESKDIR="$DATA/applications"
 ICONDIR="$DATA/icons/hicolor/scalable/apps"
 
 echo "==> Comprobando dependencias del sistema"
 command -v python3 >/dev/null || { echo "Falta python3"; exit 1; }
-python3 - <<'PY' || { echo "Mirada necesita Python 3.10 o superior"; exit 1; }
+python3 - <<'PY' || { echo "Subvoz necesita Python 3.10 o superior"; exit 1; }
 import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)
 PY
 python3 -c 'import venv, ensurepip' 2>/dev/null || {
@@ -46,13 +46,12 @@ if [ -n "$MISSING" ]; then
   echo "  Fedora:        sudo dnf install portaudio xcb-util-cursor"
   echo "  Arch:          sudo pacman -S portaudio xcb-util-cursor"
   echo "  openSUSE:      sudo zypper install libportaudio2 xcb-util-cursor"
-  echo "(Sin PortAudio, Mirada funciona igual pero sin seguimiento por voz.)"
+  echo "(Sin PortAudio, Subvoz funciona igual pero sin seguimiento por voz.)"
 fi
 
 echo "==> Creando entorno en $APPDIR"
 mkdir -p "$APPDIR" "$BINDIR" "$DESKDIR" "$ICONDIR"
 rm -rf "$APPDIR/venv"
-rm -f "$APPDIR/mirada.py"   # restos de la versión 0.1
 python3 -m venv "$APPDIR/venv"
 "$APPDIR/venv/bin/python" -m pip install --upgrade pip -q
 PKG="$SRC"
@@ -61,15 +60,15 @@ if [ "$SPEECH" -eq 1 ]; then
 fi
 "$APPDIR/venv/bin/python" -m pip install -q "$PKG"
 
-ln -sf "$APPDIR/venv/bin/mirada" "$BINDIR/mirada"
-install -m 644 "$SRC/src/mirada/mirada.svg" "$ICONDIR/mirada.svg"
-sed "s|^Exec=.*|Exec=$BINDIR/mirada|" "$SRC/data/mirada.desktop" > "$DESKDIR/mirada.desktop"
+ln -sf "$APPDIR/venv/bin/subvoz" "$BINDIR/subvoz"
+install -m 644 "$SRC/src/subvoz/subvoz.svg" "$ICONDIR/subvoz.svg"
+sed "s|^Exec=.*|Exec=$BINDIR/subvoz|" "$SRC/data/subvoz.desktop" > "$DESKDIR/subvoz.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$DESKDIR" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$DATA/icons/hicolor" 2>/dev/null || true
 
-echo "==> Listo: $("$BINDIR/mirada" --version)"
-echo "    Abre 'Mirada' desde el menú de aplicaciones o ejecuta: mirada"
+echo "==> Listo: $("$BINDIR/subvoz" --version)"
+echo "    Abre 'Subvoz' desde el menú de aplicaciones o ejecuta: subvoz"
 if [ "$SPEECH" -eq 1 ]; then
   echo "    Seguimiento por palabras: en Ajustes elige Modo de voz → Por palabras y descarga el modelo."
 fi
-case ":$PATH:" in *":$BINDIR:"*) ;; *) echo "Nota: agrega $BINDIR a tu PATH para usar el comando 'mirada'.";; esac
+case ":$PATH:" in *":$BINDIR:"*) ;; *) echo "Nota: agrega $BINDIR a tu PATH para usar el comando 'subvoz'.";; esac

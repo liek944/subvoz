@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Subvoz
+GenericName=Teleprompter & Cue HUD
+Comment=Teleprompter y tarjetas de entrevista bajo la cámara con seguimiento por voz
+Comment[en]=Under-webcam teleprompter and interview cue-card HUD with offline voice tracking
+Exec=subvoz
+Icon=subvoz
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=teleprompter;prompter;interview;cue-cards;guion;script;autocue;
+StartupWMClass=subvoz

@@ -9,7 +9,7 @@ LANG_CODES: tuple[str, ...] = tuple(code for code, _ in LANGUAGES)
 
 _SAMPLE_ES = """# Apertura
 Hola a todos, gracias por estar aquí.
-Hoy les voy a mostrar cómo funciona Mirada, un teleprompter para Linux.
+Hoy les voy a mostrar cómo funciona Subvoz, un teleprompter para Linux.
 
 # Cómo funciona
 El texto avanza mientras hablas y se detiene cuando haces una pausa.
@@ -22,7 +22,7 @@ Las líneas que empiezan con # crean secciones. Puedes saltar entre ellas con la
 
 _SAMPLE_EN = """# Opening
 Hello everyone, thanks for being here.
-Today I'm going to show you how Mirada works, a teleprompter for Linux.
+Today I'm going to show you how Subvoz works, a teleprompter for Linux.
 
 # How it works
 The text scrolls while you speak and stops when you pause.
@@ -92,12 +92,12 @@ TEXTS: dict[str, tuple[str, str]] = {
     "sample": (_SAMPLE_ES, _SAMPLE_EN),
     "section.default": ("Sección {n}", "Section {n}"),
     "cli.usage": (
-        "Uso: mirada [--start] [--version]\n  --start   abre el prompter directamente",
-        "Usage: mirada [--start] [--version]\n  --start   open the prompter directly",
+        "Uso: subvoz [--start] [--version]\n  --start   abre el prompter directamente",
+        "Usage: subvoz [--start] [--version]\n  --start   open the prompter directly",
     ),
     "help.body": (_HELP_ES, _HELP_EN),
     "help.interview": (_HELP_INTERVIEW_ES, _HELP_INTERVIEW_EN),
-    "help.title": ("Ayuda de Mirada", "Mirada Help"),
+    "help.title": ("Ayuda de Subvoz", "Subvoz Help"),
     "help.remote": (
         "\n\nControl remoto: abre en tu teléfono\n{url}",
         "\n\nRemote control: open on your phone\n{url}",
@@ -158,7 +158,7 @@ TEXTS: dict[str, tuple[str, str]] = {
         "no se pueden mostrar emoji en color en este sistema",
         "color emoji cannot be displayed on this system",
     ),
-    "settings.title": ("Ajustes de Mirada", "Mirada Settings"),
+    "settings.title": ("Ajustes de Subvoz", "Subvoz Settings"),
     "settings.language": ("Idioma", "Language"),
     "settings.app_mode": ("Modo de aplicación", "App mode"),
     "settings.interview_view": ("Vista de entrevista", "Interview view"),
@@ -336,8 +336,8 @@ TEXTS: dict[str, tuple[str, str]] = {
         "Sin tarjetas en esta pestaña. Añade un título con # en el editor.",
         "No cards in this tab. Add a # heading in the editor.",
     ),
-    "remote.title": ("Mirada remoto", "Mirada remote"),
-    "remote.heading": ("Mirada · control remoto", "Mirada · remote control"),
+    "remote.title": ("Subvoz remoto", "Subvoz remote"),
+    "remote.heading": ("Subvoz · control remoto", "Subvoz · remote control"),
     "remote.toggle": ("⏯ Pausa / seguir", "⏯ Pause / resume"),
     "remote.prev": ("⏮ Sección", "⏮ Section"),
     "remote.next": ("Sección ⏭", "Section ⏭"),
@@ -364,7 +364,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "remote.st_running": ("Corriendo", "Running"),
     "remote.st_closed": ("Prompter cerrado", "Prompter closed"),
     "remote.st_speed": (" · velocidad ", " · speed "),
-    "remote.st_disconnected": ("Sin conexión con Mirada", "Disconnected from Mirada"),
+    "remote.st_disconnected": ("Sin conexión con Subvoz", "Disconnected from Subvoz"),
     "remote.port_error": (
         "No se pudo abrir el puerto {port}: {err}",
         "Could not open port {port}: {err}",

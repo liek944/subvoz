@@ -1,8 +1,8 @@
 import json
 import stat
 
-from mirada import config
-from mirada.config import DEFAULTS, parse_sections, reading_minutes, sanitize
+from subvoz import config
+from subvoz.config import DEFAULTS, parse_sections, reading_minutes, sanitize
 
 
 def test_sanitize_defaults_for_garbage():
@@ -48,14 +48,14 @@ def test_load_and_save_roundtrip(tmp_path, monkeypatch):
     conf = config.load_conf()
     conf["speed"] = 77
     config.save_conf(conf)
-    assert json.loads((tmp_path / "mirada" / "config.json").read_text())["speed"] == 77
+    assert json.loads((tmp_path / "subvoz" / "config.json").read_text())["speed"] == 77
     assert config.load_conf()["speed"] == 77
 
 
 def test_load_corrupt_file(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    (tmp_path / "mirada").mkdir()
-    (tmp_path / "mirada" / "config.json").write_text("{no es json")
+    (tmp_path / "subvoz").mkdir()
+    (tmp_path / "subvoz" / "config.json").write_text("{no es json")
     assert config.load_conf()["speed"] == DEFAULTS["speed"]
 
 
@@ -86,7 +86,7 @@ def test_old_pixel_width_is_ignored():
 def test_language_option_and_translations():
     from string import Formatter
 
-    from mirada.i18n import TEXTS, tr
+    from subvoz.i18n import TEXTS, tr
 
     assert sanitize({"language": "en"})["language"] == "en"
     assert sanitize({"language": "fr"})["language"] == "es"
@@ -118,7 +118,7 @@ def test_save_conf_sets_0600_permissions(tmp_path, monkeypatch):
     conf = config.load_conf()
     config.save_conf(conf)
 
-    cfg = tmp_path / "mirada" / "config.json"
+    cfg = tmp_path / "subvoz" / "config.json"
     assert stat.S_IMODE(cfg.parent.stat().st_mode) == 0o700
     assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
 
@@ -133,7 +133,7 @@ def test_save_conf_sets_0600_permissions(tmp_path, monkeypatch):
 
 
 def test_voice_mode_and_speech_lang_validated():
-    from mirada.config import SPEECH_LANGS, VOICE_MODES
+    from subvoz.config import SPEECH_LANGS, VOICE_MODES
 
     assert VOICE_MODES == ("volume", "words")
     assert SPEECH_LANGS == ("auto", "en", "es")
@@ -148,7 +148,7 @@ def test_voice_mode_and_speech_lang_validated():
 
 
 def test_app_mode_validated_and_deck_path(tmp_path, monkeypatch):
-    from mirada.config import APP_MODES, interview_deck_file
+    from subvoz.config import APP_MODES, interview_deck_file
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert APP_MODES == ("teleprompter", "interview")
@@ -156,11 +156,11 @@ def test_app_mode_validated_and_deck_path(tmp_path, monkeypatch):
     assert sanitize({"app_mode": "interview"})["app_mode"] == "interview"
     for bad in ("cards", 42, None, False):
         assert sanitize({"app_mode": bad})["app_mode"] == "teleprompter"
-    assert interview_deck_file() == tmp_path / "mirada" / "interview_deck.json"
+    assert interview_deck_file() == tmp_path / "subvoz" / "interview_deck.json"
 
 
 def test_interview_view_and_target_sec_validated():
-    from mirada.config import INTERVIEW_VIEWS, RANGES
+    from subvoz.config import INTERVIEW_VIEWS, RANGES
 
     assert INTERVIEW_VIEWS == ("card", "stepper")
     assert RANGES["interview_target_sec"] == (30, 600)
@@ -175,3 +175,36 @@ def test_interview_view_and_target_sec_validated():
         assert c["interview_view"] == "card"
         expected_target = 42 if isinstance(bad, int) and not isinstance(bad, bool) else 120
         assert c["interview_target_sec"] == expected_target
+
+
+def test_migrate_legacy_config_once_non_destructive(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    legacy = tmp_path / "mirada"
+    legacy.mkdir()
+    (legacy / "config.json").write_text(json.dumps({"speed": 88, "language": "en"}), encoding="utf-8")
+    (legacy / "guion.md").write_text("# Heredado\nHola", encoding="utf-8")
+    (legacy / "interview_deck.json").write_text(
+        json.dumps({"version": 1, "active_tab": 0, "active_card": 0, "tabs": [{"title": "T", "content": "# C\n- B"}]}),
+        encoding="utf-8",
+    )
+    (legacy / "extra.txt").write_text("ignored", encoding="utf-8")
+
+    # Primera carga: copia los archivos conocidos sin borrar el directorio heredado.
+    conf = config.load_conf()
+    assert conf["speed"] == 88
+    assert conf["language"] == "en"
+
+    dst = tmp_path / "subvoz"
+    assert stat.S_IMODE(dst.stat().st_mode) == 0o700
+    for name in ("config.json", "guion.md", "interview_deck.json"):
+        assert (dst / name).is_file()
+        assert stat.S_IMODE((dst / name).stat().st_mode) == 0o600
+    assert not (dst / "extra.txt").exists()
+    assert (legacy / "config.json").is_file()
+
+    # Segunda ejecución: si ~/.config/subvoz ya existe, nunca sobrescribe cambios nuevos.
+    conf["speed"] = 123
+    config.save_conf(conf)
+    (legacy / "config.json").write_text(json.dumps({"speed": 50}), encoding="utf-8")
+    assert config.migrate_legacy_config() is False
+    assert config.load_conf()["speed"] == 123

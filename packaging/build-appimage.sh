@@ -17,24 +17,24 @@ fi
 
 mkdir -p -- "$out"
 out=$(cd -- "$out" && pwd)
-work=$(mktemp -d "$out/.mirada-appimage.XXXXXX")
+work=$(mktemp -d "$out/.subvoz-appimage.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-appdir=$work/Mirada.AppDir
+appdir=$work/Subvoz.AppDir
 
 "$repo_root/packaging/build-runtime.sh" "$appdir/usr"
 python=$appdir/usr/python/bin/python3
-version=$("$python" -IB -c 'from mirada import __version__; print(__version__)')
+version=$("$python" -IB -c 'from subvoz import __version__; print(__version__)')
 site_packages=$("$python" -IB -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 
 install -m755 -- "$repo_root/packaging/appimage/AppRun" "$appdir/AppRun"
 install -m644 -- "$repo_root/packaging/appimage/sitecustomize.py" "$site_packages/sitecustomize.py"
-install -m644 -- "$repo_root/data/mirada.desktop" "$appdir/mirada.desktop"
-install -Dm644 -- "$repo_root/data/io.github.jleiva831.mirada.metainfo.xml" \
-    "$appdir/usr/share/metainfo/io.github.jleiva831.mirada.metainfo.xml"
-install -m644 -- "$repo_root/src/mirada/mirada.svg" "$appdir/mirada.svg"
-ln -s mirada.svg "$appdir/.DirIcon"
+install -m644 -- "$repo_root/data/subvoz.desktop" "$appdir/subvoz.desktop"
+install -Dm644 -- "$repo_root/data/io.github.liek944.subvoz.metainfo.xml" \
+    "$appdir/usr/share/metainfo/io.github.liek944.subvoz.metainfo.xml"
+install -m644 -- "$repo_root/src/subvoz/subvoz.svg" "$appdir/subvoz.svg"
+ln -s subvoz.svg "$appdir/.DirIcon"
 
-doc=$appdir/usr/share/doc/mirada
+doc=$appdir/usr/share/doc/subvoz
 install -Dm644 -- "$repo_root/LICENSE" "$doc/copyright"
 mv -T -- "$appdir/usr/licenses" "$doc/licenses"
 mv -T -- "$appdir/usr/THIRD-PARTY-NOTICES.txt" "$doc/THIRD-PARTY-NOTICES.txt"
@@ -154,19 +154,19 @@ AppImage Type-2 Runtime $runtime_tag (MIT; includes statically linked dependenci
   zlib 1.3.1 (Zlib): https://github.com/madler/zlib/tree/v1.3.1
     License: licenses/AppImage-runtime/zlib-LICENSE
 
-  Run the AppImage with --appimage-extract to get squashfs-root/. The Mirada
+  Run the AppImage with --appimage-extract to get squashfs-root/. The Subvoz
   payload runs via squashfs-root/AppRun independently of the Type-2 Runtime.
   To relink the runtime with a modified libfuse, rebuild the runtime using the
   sources and recipe above, then repackage the extracted directory:
-    ARCH=x86_64 appimagetool --no-appstream --runtime-file ./runtime-x86_64 squashfs-root Mirada-repacked.AppImage
+    ARCH=x86_64 appimagetool --no-appstream --runtime-file ./runtime-x86_64 squashfs-root Subvoz-repacked.AppImage
 NOTICES
 cp -- "$notices" "$work/THIRD-PARTY-NOTICES.txt"
 chmod +x -- "$tool"
-artifact=Mirada-${version}-x86_64.AppImage
+artifact=Subvoz-${version}-x86_64.AppImage
 # Update information for AppImageUpdate; appimagetool also writes $artifact.zsync
 # into the current directory (hence the cd), which must be published next to the
 # AppImage in every GitHub release.
-update_info='gh-releases-zsync|jleiva831|mirada|latest|Mirada-*x86_64.AppImage.zsync'
+update_info='gh-releases-zsync|liek944|subvoz|latest|Subvoz-*x86_64.AppImage.zsync'
 (cd -- "$work" && ARCH=x86_64 "$tool" --appimage-extract-and-run --no-appstream --runtime-file "$runtime" \
     --updateinformation "$update_info" \
     --mksquashfs-opt=-processors --mksquashfs-opt=2 "$appdir" "$work/$artifact")

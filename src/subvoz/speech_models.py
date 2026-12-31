@@ -88,10 +88,46 @@ MODELS: dict[str, ModelSpec] = {
 }
 
 
+def _xdg_data_base() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+
+
 def models_dir() -> Path:
     """Devuelve el directorio XDG donde se almacenan los modelos locales."""
-    base = os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
-    return Path(base) / "mirada" / "models"
+    return _xdg_data_base() / "subvoz" / "models"
+
+
+def _legacy_models_dir() -> Path:
+    return _xdg_data_base() / "mirada" / "models"
+
+
+def migrate_legacy_models() -> list[str]:
+    """Copia una sola vez (sin borrar) modelos válidos desde ~/.local/share/mirada/models."""
+    dst_root = models_dir()
+    if dst_root.exists():
+        return []
+    src_root = _legacy_models_dir()
+    if not src_root.is_dir() or src_root.is_symlink():
+        return []
+
+    migrated: list[str] = []
+    for lang, spec in MODELS.items():
+        src_dir = src_root / spec.id
+        if src_dir.is_symlink() or not _has_model_files(src_dir, spec):
+            continue
+        tmp_dir: Path | None = None
+        try:
+            dst_root.mkdir(parents=True, exist_ok=True)
+            tmp_dir = Path(tempfile.mkdtemp(dir=dst_root, prefix=f".{spec.id}-migrate-"))
+            for name in _required_files(spec):
+                shutil.copy2(src_dir / name, tmp_dir / name)
+            os.replace(tmp_dir, dst_root / spec.id)
+            tmp_dir = None
+            migrated.append(lang)
+        except OSError:
+            if tmp_dir is not None and tmp_dir.exists():
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+    return migrated
 
 
 def resolve_speech_lang(speech_lang: str, ui_lang: str) -> str:
@@ -127,6 +163,7 @@ def is_model_installed(lang: str) -> bool:
     spec = MODELS.get(lang)
     if spec is None:
         return False
+    migrate_legacy_models()
     return _has_model_files(models_dir() / spec.id, spec)
 
 

@@ -5,9 +5,9 @@ import time
 from collections import deque
 from pathlib import Path
 
-from mirada import speech
-from mirada.speech import WordTracker
-from mirada.speech_models import ModelSpec
+from subvoz import speech
+from subvoz.speech import WordTracker
+from subvoz.speech_models import ModelSpec
 
 
 def _wait_until(predicate, timeout: float = 2.0) -> None:
@@ -408,7 +408,7 @@ def test_word_tracker_skips_unchanged_partials_until_endpoint(monkeypatch, tmp_p
 
 
 def test_word_tracker_beat_matcher_live_swap_reuses_recognizer_and_resets_stream(monkeypatch, tmp_path):
-    from mirada.interview import BeatMatcher, InterviewBeat
+    from subvoz.interview import BeatMatcher, InterviewBeat
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     created: list[_FakeRecognizer] = []

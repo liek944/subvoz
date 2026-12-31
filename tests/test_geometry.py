@@ -1,4 +1,4 @@
-from mirada.geometry import fit_floating, notch_rect, top_panel_height
+from subvoz.geometry import fit_floating, notch_rect, top_panel_height
 
 FHD = (0, 0, 1920, 1080)
 KDE_TOP_PANEL = (0, 32, 1920, 1048)        # panel de 32 px arriba (caso real)

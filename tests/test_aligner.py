@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from mirada.aligner import (
+from subvoz.aligner import (
     ScriptAligner,
     ScriptWord,
     normalize_word,

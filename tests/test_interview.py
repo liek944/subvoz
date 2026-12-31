@@ -1,7 +1,7 @@
 import json
 import stat
 
-from mirada.interview import (
+from subvoz.interview import (
     BeatMatcher,
     InterviewBeat,
     InterviewDeck,
@@ -106,7 +106,7 @@ def test_save_and_load_deck_atomic_0600_and_sanitize(tmp_path, monkeypatch):
         active_card=1,
     )
     save_deck(deck)
-    path = tmp_path / "mirada" / "interview_deck.json"
+    path = tmp_path / "subvoz" / "interview_deck.json"
     assert path.exists()
     assert not path.with_suffix(".json.tmp").exists()
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700

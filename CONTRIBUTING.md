@@ -8,7 +8,7 @@ Abre un *issue* con:
 
 - Distribución y versión (por ejemplo, Ubuntu 24.04, Fedora 41).
 - Escritorio y sesión: GNOME/KDE/otro, Wayland o X11 (`echo $XDG_SESSION_TYPE`).
-- Versión de Mirada (`mirada --version`).
+- Versión de Subvoz (`subvoz --version`).
 - Qué hiciste, qué esperabas y qué pasó. Si hay un error en la terminal, pégalo.
 
 ## Enviar cambios
@@ -30,20 +30,20 @@ Abre un *issue* con:
 
 | Archivo | Contenido |
 |---|---|
-| `src/mirada/config.py` | Configuración, validación y utilidades sin Qt |
-| `src/mirada/i18n.py` | Traducciones de la interfaz (español / inglés), sin Qt |
-| `src/mirada/geometry.py` | Cálculo de posición del notch y ventana flotante, sin Qt |
-| `src/mirada/audio.py` | Detección de voz por volumen y captura de audio, sin Qt |
-| `src/mirada/aligner.py` | Tokenización de guion y alineación deslizante de palabras, sin Qt |
-| `src/mirada/speech_models.py` | Catálogo de modelos EN/ES y descarga segura SHA-256, sin Qt |
-| `src/mirada/speech.py` | Seguimiento de palabras sin conexión (`sherpa-onnx`), sin Qt |
-| `src/mirada/interview.py` | Mazos de entrevista, tarjetas STAR/etiquetas y persistencia JSON `0600`, sin Qt |
-| `src/mirada/emoji.py` | Detección y fuente de respaldo para emoji en color |
-| `src/mirada/macos.py` | Nivel de ventana nativo en macOS sobre la barra de menú |
-| `src/mirada/remote.py` | Servidor del control remoto |
-| `src/mirada/prompter.py` | Ventana del prompter |
-| `src/mirada/settings.py` | Diálogo de ajustes |
-| `src/mirada/app.py` | Ventana principal y punto de entrada |
+| `src/subvoz/config.py` | Configuración, validación, migración heredada y utilidades sin Qt |
+| `src/subvoz/i18n.py` | Traducciones de la interfaz (español / inglés), sin Qt |
+| `src/subvoz/geometry.py` | Cálculo de posición del notch y ventana flotante, sin Qt |
+| `src/subvoz/audio.py` | Detección de voz por volumen y captura de audio, sin Qt |
+| `src/subvoz/aligner.py` | Tokenización de guion y alineación deslizante de palabras, sin Qt |
+| `src/subvoz/speech_models.py` | Catálogo de modelos EN/ES y descarga segura SHA-256, sin Qt |
+| `src/subvoz/speech.py` | Seguimiento de palabras sin conexión (`sherpa-onnx`), sin Qt |
+| `src/subvoz/interview.py` | Mazos de entrevista, tarjetas STAR/etiquetas y persistencia JSON `0600`, sin Qt |
+| `src/subvoz/emoji.py` | Detección y fuente de respaldo para emoji en color |
+| `src/subvoz/macos.py` | Nivel de ventana nativo en macOS sobre la barra de menú |
+| `src/subvoz/remote.py` | Servidor del control remoto |
+| `src/subvoz/prompter.py` | Ventana del prompter |
+| `src/subvoz/settings.py` | Diálogo de ajustes |
+| `src/subvoz/app.py` | Ventana principal y punto de entrada |
 
 ## Estilo
 

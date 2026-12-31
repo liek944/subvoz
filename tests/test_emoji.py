@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from mirada.emoji import BUNDLED_FONT, PROBE, is_colorful
+from subvoz.emoji import BUNDLED_FONT, PROBE, is_colorful
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -23,10 +23,10 @@ def test_prompter_shows_color_emoji():
     """Con o sin fuente de emoji en el sistema, el prompter debe pintar el emoji en color."""
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from mirada.audio import VoiceMeter
-    from mirada.config import DEFAULTS
-    from mirada.emoji import ensure_emoji_font
-    from mirada.prompter import Prompter
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import DEFAULTS
+    from subvoz.emoji import ensure_emoji_font
+    from subvoz.prompter import Prompter
 
     assert ensure_emoji_font() in ("system", "bundled")
     conf = dict(DEFAULTS, voice=False, countdown=0, mode="floating", text_color="#ffffff", accent_color="#ffffff",
