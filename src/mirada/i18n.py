@@ -61,6 +61,24 @@ _HELP_EN = """Prompter shortcuts:
   Esc            close prompter
 Mouse wheel: manual scroll. Hover mouse: pause."""
 
+_HELP_INTERVIEW_ES = """
+
+Atajos en modo Entrevista:
+  [ / ] o Tab    pestaña anterior / siguiente
+  RePág / AvPág  tarjeta anterior / siguiente
+  1-9            ir a la tarjeta N
+  H              ocultar / mostrar el notch al instante
+  Rueda          desplazar tarjetas largas"""
+
+_HELP_INTERVIEW_EN = """
+
+Interview mode shortcuts:
+  [ / ] or Tab   previous / next tab
+  PgUp / PgDn    previous / next card
+  1-9            jump to card N
+  H              instantly hide / show notch
+  Mouse wheel    scroll tall cards"""
+
 # Cada clave mapea a (español, inglés).
 TEXTS: dict[str, tuple[str, str]] = {
     "sample": (_SAMPLE_ES, _SAMPLE_EN),
@@ -70,6 +88,7 @@ TEXTS: dict[str, tuple[str, str]] = {
         "Usage: mirada [--start] [--version]\n  --start   open the prompter directly",
     ),
     "help.body": (_HELP_ES, _HELP_EN),
+    "help.interview": (_HELP_INTERVIEW_ES, _HELP_INTERVIEW_EN),
     "help.title": ("Ayuda de Mirada", "Mirada Help"),
     "help.remote": (
         "\n\nControl remoto: abre en tu teléfono\n{url}",
@@ -85,7 +104,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     ),
     "toolbar.main": ("Principal", "Main"),
     "action.start": ("▶ Iniciar prompter", "▶ Start prompter"),
+    "action.start_interview": ("▶ Iniciar HUD", "▶ Start HUD"),
     "action.stop": ("■ Detener", "■ Stop"),
+    "mode.teleprompter": ("Teleprompter", "Teleprompter"),
+    "mode.interview": ("Entrevista", "Interview"),
     "action.open": ("Abrir…", "Open…"),
     "action.save": ("Guardar", "Save"),
     "action.save_as": ("Guardar como…", "Save as…"),
@@ -126,6 +148,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     ),
     "settings.title": ("Ajustes de Mirada", "Mirada Settings"),
     "settings.language": ("Idioma", "Language"),
+    "settings.app_mode": ("Modo de aplicación", "App mode"),
     "settings.mode": ("Modo", "Mode"),
     "settings.mode_notch": ("Notch (franja bajo la cámara)", "Notch (strip under the camera)"),
     "settings.mode_floating": ("Ventana flotante", "Floating window"),
@@ -229,6 +252,9 @@ TEXTS: dict[str, tuple[str, str]] = {
     "prompter.menu_pause": ("Pausar / reanudar (Espacio)", "Pause / resume (Space)"),
     "prompter.menu_restart": ("Desde el inicio (Inicio)", "Back to start (Home)"),
     "prompter.menu_section": ("Ir a sección", "Jump to section"),
+    "prompter.menu_tab": ("Cambiar pestaña", "Switch tab"),
+    "prompter.menu_card": ("Ir a tarjeta", "Jump to card"),
+    "prompter.menu_hide": ("Ocultar / mostrar (H)", "Hide / show (H)"),
     "prompter.menu_mode": ("Cambiar modo notch / flotante (N)", "Toggle notch / floating mode (N)"),
     "prompter.menu_mirror": ("Espejo (M)", "Mirror (M)"),
     "prompter.menu_close": ("Cerrar (Esc)", "Close (Esc)"),
@@ -236,6 +262,36 @@ TEXTS: dict[str, tuple[str, str]] = {
     "prompter.status_words": ("palabras", "words"),
     "prompter.status_no_mic": (" · sin micrófono", " · no mic"),
     "prompter.status_hover": (" · pausa (mouse)", " · paused (mouse)"),
+    "prompter.status_interview": ("{tab} · {card}/{total}", "{tab} · {card}/{total}"),
+    "prompter.status_interview_empty": ("{tab} · 0/0", "{tab} · 0/0"),
+    "interview.tab_default": ("Pestaña {n}", "Tab {n}"),
+    "interview.card_default": ("Tarjeta {n}", "Card {n}"),
+    "interview.editor_placeholder": (
+        "Usa # Título [etiqueta1, etiqueta2] para crear tarjetas. Usa S:, T:, A:, R: para historias STAR.",
+        "Use # Title [tag1, tag2] to create cards. Use S:, T:, A:, R: for STAR stories.",
+    ),
+    "interview.tab_add": ("+ Pestaña", "+ Tab"),
+    "interview.tab_rename": ("Renombrar pestaña", "Rename tab"),
+    "interview.tab_delete": ("Eliminar pestaña", "Delete tab"),
+    "interview.tab_add_prompt": ("Nombre de la nueva pestaña:", "New tab name:"),
+    "interview.tab_rename_prompt": ("Nuevo nombre de la pestaña:", "New tab name:"),
+    "interview.tab_new_default": ("Nueva pestaña", "New tab"),
+    "interview.file_open_title": ("Abrir mazo o Markdown", "Open deck or Markdown"),
+    "interview.file_open_filter": (
+        "Mazo / Markdown (*.json *.md *.txt);;Todos (*)",
+        "Deck / Markdown (*.json *.md *.txt);;All (*)",
+    ),
+    "interview.file_save_title": ("Guardar mazo de entrevista", "Save interview deck"),
+    "interview.file_save_default": ("entrevista.json", "interview_deck.json"),
+    "interview.file_save_filter": ("Mazo de entrevista (*.json)", "Interview deck (*.json)"),
+    "interview.status_summary": (
+        "Entrevista · {tabs} pestañas · {cards} tarjetas",
+        "Interview · {tabs} tabs · {cards} cards",
+    ),
+    "interview.empty_card": (
+        "Sin tarjetas en esta pestaña. Añade un título con # en el editor.",
+        "No cards in this tab. Add a # heading in the editor.",
+    ),
     "remote.title": ("Mirada remoto", "Mirada remote"),
     "remote.heading": ("Mirada · control remoto", "Mirada · remote control"),
     "remote.toggle": ("⏯ Pausa / seguir", "⏯ Pause / resume"),
@@ -246,6 +302,15 @@ TEXTS: dict[str, tuple[str, str]] = {
     "remote.back": ("↑ Retroceder", "↑ Back"),
     "remote.fwd": ("↓ Avanzar", "↓ Forward"),
     "remote.restart": ("↺ Desde el inicio", "↺ Back to start"),
+    "remote.hide": ("👁 Ocultar notch", "👁 Hide notch"),
+    "remote.show": ("👁 Mostrar notch", "👁 Show notch"),
+    "remote.prev_card": ("⏮ Tarjeta", "⏮ Card"),
+    "remote.next_card": ("Tarjeta ⏭", "Card ⏭"),
+    "remote.search_placeholder": ("Filtrar por título o etiqueta…", "Filter by title or tag…"),
+    "remote.no_cards": ("Sin tarjetas coincidentes", "No matching cards"),
+    "remote.st_interview": ("Entrevista", "Interview"),
+    "remote.st_hidden": ("Oculto", "Hidden"),
+    "remote.st_visible": ("Visible", "Visible"),
     "remote.st_paused": ("En pausa", "Paused"),
     "remote.st_running": ("Corriendo", "Running"),
     "remote.st_closed": ("Prompter cerrado", "Prompter closed"),

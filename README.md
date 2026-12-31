@@ -14,6 +14,7 @@
 - **Modo flotante:** ventana que puedes mover y redimensionar.
 - **Seguimiento por voz:** avanza mientras hablas — por volumen (por defecto) o por reconocimiento de palabras sin conexión (`sherpa-onnx`); no envía audio a ningún lado.
 - **Secciones:** las líneas que empiezan con `#` se convierten en secciones a las que puedes saltar.
+- **Modo Entrevista (dual):** cambia entre *Teleprompter* y *Entrevista* desde la barra de herramientas o Ajustes para gestionar pestañas de tarjetas aisladas (incluyendo prefijos STAR `S:`/`T:`/`A:`/`R:` y etiquetas `[conflicto, liderazgo]`), sin desplazamiento automático, con ocultado instantáneo (`H`) y cambio de pestañas/tarjetas desde el control remoto del teléfono.
 - **Control remoto** desde el teléfono en la misma Wi-Fi (opcional, desactivado por defecto).
 - **Idioma:** interfaz en español e inglés (configurable en **Ajustes**).
 - Modo espejo, cuenta regresiva, color y tamaño de letra, opacidad.
@@ -157,7 +158,7 @@ El tráfico va por HTTP sin cifrar: úsalo solo en redes de confianza.
 - **Compartir pantalla:** Linux no tiene una forma estándar de ocultar una ventana en capturas. Comparte una ventana concreta, no la pantalla completa.
 - **Voz:** por defecto usa el modo **Por volumen**, que detecta si hablas según el nivel del micrófono (si hay ruido de fondo, usa **Ajustes → Calibrar con 3 s de silencio** o audífonos; si a tu alrededor hay gente hablando como en una cafetería u oficina abierta, calibrar no alcanza porque ese murmullo suena igual de fuerte que tu voz en el micrófono del notebook — usa un micrófono cerca de la boca y calibra con él). Con el extra opcional `speech` y el modo **Por palabras (sin conexión)**, sigue las palabras reales de tu guion en español o inglés usando modelos locales en `~/.local/share/mirada/models/`, evitando avances por ruidos o comentarios fuera de guion.
 
-La configuración y el guion autoguardado están en `~/.config/mirada/`.
+La configuración, el guion autoguardado (`guion.md`) y el mazo de entrevista (`interview_deck.json`) están en `~/.config/mirada/`.
 
 ## Desarrollo
 

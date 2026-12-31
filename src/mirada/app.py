@@ -2,19 +2,46 @@
 from __future__ import annotations
 
 import faulthandler
+import json
 import os
 import sys
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction, QFont, QIcon, QKeySequence
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QPlainTextEdit, QStatusBar, QToolBar
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QStackedWidget,
+    QStatusBar,
+    QTabWidget,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from . import __version__
 from .audio import AUDIO_OK, VoiceMeter
-from .config import APP, load_conf, parse_sections, reading_minutes, save_conf, script_file
+from .config import APP, APP_MODES, load_conf, parse_sections, reading_minutes, save_conf, script_file
 from .emoji import ensure_emoji_font
 from .i18n import tr
+from .interview import (
+    InterviewTab,
+    deck_remote_state,
+    deck_to_dict,
+    is_sample_deck,
+    load_deck,
+    sample_deck,
+    sanitize_deck,
+    save_deck,
+)
 from .prompter import Prompter
 from .remote import RemoteBridge
 from .settings import SettingsDialog
@@ -31,22 +58,57 @@ class MainWindow(QMainWindow):
         self.word_tracker = WordTracker()
         self.prompter: Prompter | None = None
         self.path: Path | None = None
+        self.deck_path: Path | None = None
+        self.deck = load_deck(self._lang())
+        self._deck_dirty = False
+        self._loading_deck = False
+        self._syncing_tab = False
         self.remote = RemoteBridge()
         self.remote.command.connect(self.on_remote)
         self.remote_url = ""
 
         self.setWindowTitle(APP)
         self.resize(900, 640)
+        self._editor_font = QFont("monospace")
+        self._editor_font.setStyleHint(QFont.StyleHint.Monospace)
+        self._editor_font.setPointSize(12)
+
         self.editor = QPlainTextEdit()
-        f = QFont("monospace")
-        f.setStyleHint(QFont.StyleHint.Monospace)
-        f.setPointSize(12)
-        self.editor.setFont(f)
+        self.editor.setFont(self._editor_font)
         try:
             self.editor.setPlainText(script_file().read_text(encoding="utf-8"))
         except Exception:
             self.editor.setPlainText(self._t("sample"))
-        self.setCentralWidget(self.editor)
+
+        self.interview_panel = QWidget()
+        iv_layout = QVBoxLayout(self.interview_panel)
+        iv_layout.setContentsMargins(0, 0, 0, 0)
+        iv_layout.setSpacing(4)
+        tab_bar_row = QHBoxLayout()
+        tab_bar_row.setContentsMargins(6, 4, 6, 0)
+        self.btn_add_tab = QPushButton()
+        self.btn_add_tab.clicked.connect(lambda: self.add_interview_tab())
+        self.btn_rename_tab = QPushButton()
+        self.btn_rename_tab.clicked.connect(lambda: self.rename_interview_tab())
+        self.btn_delete_tab = QPushButton()
+        self.btn_delete_tab.clicked.connect(self.delete_interview_tab)
+        tab_bar_row.addWidget(self.btn_add_tab)
+        tab_bar_row.addWidget(self.btn_rename_tab)
+        tab_bar_row.addWidget(self.btn_delete_tab)
+        tab_bar_row.addStretch(1)
+        iv_layout.addLayout(tab_bar_row)
+
+        self.deck_tabs = QTabWidget()
+        self.deck_tabs.setMovable(False)
+        self.deck_tabs.currentChanged.connect(self._on_tab_selected)
+        iv_layout.addWidget(self.deck_tabs, 1)
+        self._tab_editors: list[QPlainTextEdit] = []
+        self._rebuild_deck_tabs()
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.editor)
+        self.stack.addWidget(self.interview_panel)
+        self.setCentralWidget(self.stack)
 
         self.toolbar = QToolBar(self._t("toolbar.main"))
         self.toolbar.setMovable(False)
@@ -71,6 +133,12 @@ class MainWindow(QMainWindow):
         self.toolbar.addSeparator()
         act("action.settings", self.open_settings, "Ctrl+,")
         act("action.help", self.show_help, "F1")
+        self.toolbar.addSeparator()
+        self.mode_box = QComboBox()
+        for app_mode in APP_MODES:
+            self.mode_box.addItem(self._t(f"mode.{app_mode}"), app_mode)
+        self.mode_box.currentIndexChanged.connect(self._on_mode_box_changed)
+        self.toolbar.addWidget(self.mode_box)
 
         self._dirty = False
         self.status = QStatusBar()
@@ -86,23 +154,215 @@ class MainWindow(QMainWindow):
         self.state_timer.setInterval(500)
 
         self.apply_language()
+        self.apply_app_mode()
         self.apply_remote()
 
     def _lang(self) -> str:
         return self.conf.get("language", "es")
 
+    def _app_mode(self) -> str:
+        return self.conf.get("app_mode", "teleprompter")
+
     def _t(self, key: str, **kw: object) -> str:
         return tr(self._lang(), key, **kw)
+
+    def _make_deck_editor(self, content: str) -> QPlainTextEdit:
+        ed = QPlainTextEdit()
+        ed.setFont(self._editor_font)
+        ed.setPlaceholderText(self._t("interview.editor_placeholder"))
+        ed.setPlainText(content)
+        ed.textChanged.connect(self._on_deck_text_changed)
+        return ed
+
+    def _rebuild_deck_tabs(self) -> None:
+        self._loading_deck = True
+        try:
+            self.deck_tabs.clear()
+            self._tab_editors = []
+            self.deck.clamp(self._lang())
+            for tab in self.deck.tabs:
+                ed = self._make_deck_editor(tab.content)
+                self._tab_editors.append(ed)
+                self.deck_tabs.addTab(ed, tab.title)
+            if self.deck.tabs:
+                self.deck_tabs.setCurrentIndex(self.deck.active_tab)
+        finally:
+            self._loading_deck = False
+        self._update_tab_buttons()
+
+    def _sync_deck_from_editors(self):
+        for tab, ed in zip(self.deck.tabs, self._tab_editors, strict=False):
+            tab.content = ed.toPlainText()
+        if self.deck.tabs and 0 <= self.deck_tabs.currentIndex() < len(self.deck.tabs):
+            self.deck.active_tab = self.deck_tabs.currentIndex()
+        return self.deck.clamp(self._lang())
+
+    def _update_tab_buttons(self) -> None:
+        self.btn_delete_tab.setEnabled(len(self.deck.tabs) > 1)
+        self.btn_rename_tab.setEnabled(bool(self.deck.tabs))
+
+    def _on_deck_text_changed(self) -> None:
+        if self._loading_deck:
+            return
+        self._deck_dirty = True
+        self._sync_deck_from_editors()
+        if self.prompter is not None and self.prompter.interview_mode:
+            self.prompter.build_doc()
+            self.prompter.wake()
+        if self.remote.server is not None:
+            self.push_state()
+        self.update_status()
+
+    def _on_tab_selected(self, idx: int) -> None:
+        if self._loading_deck or self._syncing_tab or not (0 <= idx < len(self.deck.tabs)):
+            return
+        self.deck.active_tab = idx
+        self.deck.active_card = 0
+        self.deck.clamp(self._lang())
+        self._deck_dirty = True
+        if self.prompter is not None and self.prompter.interview_mode:
+            self._syncing_tab = True
+            try:
+                self.prompter.select_tab(idx)
+            finally:
+                self._syncing_tab = False
+        if self.remote.server is not None:
+            self.push_state()
+        self.update_status()
+
+    def add_interview_tab(self, title: str | None = None) -> bool:
+        if title is None:
+            default = self._t("interview.tab_new_default")
+            name, ok = QInputDialog.getText(
+                self, self._t("interview.tab_add"), self._t("interview.tab_add_prompt"), text=default
+            )
+            if not ok:
+                return False
+            title = name
+        clean = title.strip() or self._t("interview.tab_default", n=len(self.deck.tabs) + 1)
+        self._sync_deck_from_editors()
+        tab = InterviewTab(title=clean, content="")
+        self.deck.tabs.append(tab)
+        self.deck.active_tab = len(self.deck.tabs) - 1
+        self.deck.active_card = 0
+        self._loading_deck = True
+        try:
+            ed = self._make_deck_editor("")
+            self._tab_editors.append(ed)
+            self.deck_tabs.addTab(ed, tab.title)
+            self.deck_tabs.setCurrentIndex(self.deck.active_tab)
+        finally:
+            self._loading_deck = False
+        self._deck_dirty = True
+        self._update_tab_buttons()
+        if self.prompter is not None and self.prompter.interview_mode:
+            self.prompter.set_deck(self.deck, active_tab=self.deck.active_tab, active_card=0)
+        if self.remote.server is not None:
+            self.push_state()
+        self.update_status()
+        return True
+
+    def rename_interview_tab(self, title: str | None = None) -> bool:
+        idx = self.deck_tabs.currentIndex()
+        if not (0 <= idx < len(self.deck.tabs)):
+            return False
+        if title is None:
+            name, ok = QInputDialog.getText(
+                self,
+                self._t("interview.tab_rename"),
+                self._t("interview.tab_rename_prompt"),
+                text=self.deck.tabs[idx].title,
+            )
+            if not ok:
+                return False
+            title = name
+        clean = title.strip()
+        if not clean:
+            return False
+        self.deck.tabs[idx].title = clean
+        self.deck_tabs.setTabText(idx, clean)
+        self._deck_dirty = True
+        if self.prompter is not None and self.prompter.interview_mode:
+            self.prompter.wake()
+        if self.remote.server is not None:
+            self.push_state()
+        self.update_status()
+        return True
+
+    def delete_interview_tab(self) -> bool:
+        idx = self.deck_tabs.currentIndex()
+        if len(self.deck.tabs) <= 1 or not (0 <= idx < len(self.deck.tabs)):
+            return False
+        self._sync_deck_from_editors()
+        self.deck.tabs.pop(idx)
+        self.deck.active_tab = max(0, min(len(self.deck.tabs) - 1, idx))
+        self.deck.active_card = 0
+        self._rebuild_deck_tabs()
+        self._deck_dirty = True
+        if self.prompter is not None and self.prompter.interview_mode:
+            self.prompter.set_deck(self.deck, active_tab=self.deck.active_tab, active_card=0)
+        if self.remote.server is not None:
+            self.push_state()
+        self.update_status()
+        return True
+
+    def _on_mode_box_changed(self, _index: int) -> None:
+        mode = self.mode_box.currentData()
+        if mode in APP_MODES and mode != self._app_mode():
+            self.set_app_mode(mode)
+
+    def set_app_mode(self, mode: str) -> None:
+        if mode not in APP_MODES:
+            return
+        changed = self.conf.get("app_mode") != mode
+        self.conf["app_mode"] = mode
+        self.apply_app_mode()
+        if changed and self.prompter is not None:
+            self.start_prompter()
+        if self.remote.server is not None:
+            self.push_state()
+
+    def apply_app_mode(self) -> None:
+        mode = self._app_mode()
+        self.stack.setCurrentIndex(1 if mode == "interview" else 0)
+        self.mode_box.blockSignals(True)
+        try:
+            self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(mode)))
+        finally:
+            self.mode_box.blockSignals(False)
+        if self._actions:
+            start_key = "action.start_interview" if mode == "interview" else "action.start"
+            self._actions[0][0].setText(self._t(start_key))
+        self.update_status()
 
     def apply_language(self, old_lang: str | None = None):
         lang = self._lang()
         self.toolbar.setWindowTitle(self._t("toolbar.main"))
         for action, key in self._actions:
-            action.setText(self._t(key))
+            if key == "action.start" and self._app_mode() == "interview":
+                action.setText(self._t("action.start_interview"))
+            else:
+                action.setText(self._t(key))
+        self.mode_box.blockSignals(True)
+        try:
+            for i, app_mode in enumerate(APP_MODES):
+                self.mode_box.setItemText(i, self._t(f"mode.{app_mode}"))
+        finally:
+            self.mode_box.blockSignals(False)
+        self.btn_add_tab.setText(self._t("interview.tab_add"))
+        self.btn_rename_tab.setText(self._t("interview.tab_rename"))
+        self.btn_delete_tab.setText(self._t("interview.tab_delete"))
         self.editor.setPlaceholderText(self._t("editor.placeholder"))
         # Si el usuario aún tiene el guion de ejemplo sin editar, cambiarlo al nuevo idioma.
         if old_lang and old_lang != lang and self.editor.toPlainText().strip() == tr(old_lang, "sample").strip():
             self.editor.setPlainText(self._t("sample"))
+        # Igual con el mazo de entrevista si no fue modificado.
+        if old_lang and old_lang != lang and is_sample_deck(self._sync_deck_from_editors(), old_lang):
+            self.deck = sample_deck(lang)
+            self._rebuild_deck_tabs()
+        else:
+            for ed in self._tab_editors:
+                ed.setPlaceholderText(self._t("interview.editor_placeholder"))
         self.remote.lang = lang
         self.update_status()
 
@@ -112,19 +372,69 @@ class MainWindow(QMainWindow):
 
     # ---------- archivos ----------
     def save_internal(self):
-        if not self._dirty:
-            return
-        try:
-            path = script_file()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".md.tmp")
-            tmp.write_text(self.editor.toPlainText(), encoding="utf-8")
-            tmp.replace(path)
-            self._dirty = False
-        except OSError:
-            pass
+        if self._dirty:
+            try:
+                path = script_file()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".md.tmp")
+                tmp.write_text(self.editor.toPlainText(), encoding="utf-8")
+                tmp.replace(path)
+                self._dirty = False
+            except OSError:
+                pass
+        if self._deck_dirty:
+            try:
+                save_deck(self._sync_deck_from_editors())
+                self._deck_dirty = False
+            except OSError:
+                pass
 
     def open_file(self):
+        if self._app_mode() == "interview":
+            fn, _ = QFileDialog.getOpenFileName(
+                self,
+                self._t("interview.file_open_title"),
+                str(Path.home()),
+                self._t("interview.file_open_filter"),
+            )
+            if not fn:
+                return
+            path = Path(fn)
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError as e:
+                msg = self._t("file.open_error", path=path, err=e)
+                self.status.showMessage(msg, 8000)
+                QMessageBox.warning(self, self._t("interview.file_open_title"), msg)
+                return
+            if path.suffix.lower() == ".json":
+                try:
+                    raw = json.loads(text)
+                except ValueError as e:
+                    msg = self._t("file.open_error", path=path, err=e)
+                    self.status.showMessage(msg, 8000)
+                    QMessageBox.warning(self, self._t("interview.file_open_title"), msg)
+                    return
+                self.deck = sanitize_deck(raw, self._lang())
+                self.deck_path = path
+                self._rebuild_deck_tabs()
+                self._deck_dirty = True
+                self.setWindowTitle(f"{APP} — {path.name}")
+            else:
+                self._sync_deck_from_editors()
+                title = path.stem or self._t("interview.tab_new_default")
+                self.deck.tabs.append(InterviewTab(title=title, content=text))
+                self.deck.active_tab = len(self.deck.tabs) - 1
+                self.deck.active_card = 0
+                self._rebuild_deck_tabs()
+                self._deck_dirty = True
+            if self.prompter is not None and self.prompter.interview_mode:
+                self.prompter.set_deck(self.deck, active_tab=self.deck.active_tab, active_card=self.deck.active_card)
+            if self.remote.server is not None:
+                self.push_state()
+            self.update_status()
+            return
+
         fn, _ = QFileDialog.getOpenFileName(self, self._t("file.open_title"), str(Path.home()),
                                             self._t("file.open_filter"))
         if not fn:
@@ -142,6 +452,20 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP} — {self.path.name}")
 
     def save_file(self) -> bool:
+        if self._app_mode() == "interview":
+            if self.deck_path is None:
+                return self.save_as()
+            try:
+                payload = json.dumps(deck_to_dict(self._sync_deck_from_editors()), indent=2, ensure_ascii=False)
+                self.deck_path.write_text(payload, encoding="utf-8")
+            except OSError as e:
+                msg = self._t("file.save_error", path=self.deck_path, err=e)
+                self.status.showMessage(msg, 8000)
+                QMessageBox.warning(self, self._t("interview.file_save_title"), msg)
+                return False
+            self.status.showMessage(self._t("status.saved", path=self.deck_path), 3000)
+            return True
+
         if self.path is None:
             return self.save_as()
         try:
@@ -155,6 +479,23 @@ class MainWindow(QMainWindow):
         return True
 
     def save_as(self) -> bool:
+        if self._app_mode() == "interview":
+            fn, _ = QFileDialog.getSaveFileName(
+                self,
+                self._t("interview.file_save_title"),
+                str(Path.home() / self._t("interview.file_save_default")),
+                self._t("interview.file_save_filter"),
+            )
+            if not fn:
+                return False
+            old_path = self.deck_path
+            self.deck_path = Path(fn)
+            if not self.save_file():
+                self.deck_path = old_path
+                return False
+            self.setWindowTitle(f"{APP} — {self.deck_path.name}")
+            return True
+
         fn, _ = QFileDialog.getSaveFileName(self, self._t("file.save_title"),
                                             str(Path.home() / self._t("file.save_default")),
                                             self._t("file.save_filter"))
@@ -218,16 +559,48 @@ class MainWindow(QMainWindow):
     def start_prompter(self):
         self.stop_prompter()
         self.save_internal()
-        self.voice.set_sensitivity(self.conf["sensitivity"])
-        script_text = self.editor.toPlainText()
-        self._configure_audio_tracking(script_text)
-        self.prompter = Prompter(self.conf, script_text, self.voice, tracker=self.word_tracker)
-        self.prompter.voice_toggled.connect(self._on_prompter_voice_toggled)
+        if self._app_mode() == "interview":
+            self.voice.set_audio_sink(None)
+            self.word_tracker.stop()
+            self.voice.stop()
+            deck = self._sync_deck_from_editors()
+            self.prompter = Prompter(
+                self.conf,
+                "",
+                self.voice,
+                tracker=None,
+                deck=deck,
+                active_tab=deck.active_tab,
+                active_card=deck.active_card,
+            )
+            self.prompter.deck_position_changed.connect(self._on_prompter_deck_position)
+        else:
+            self.voice.set_sensitivity(self.conf["sensitivity"])
+            script_text = self.editor.toPlainText()
+            self._configure_audio_tracking(script_text)
+            self.prompter = Prompter(self.conf, script_text, self.voice, tracker=self.word_tracker)
+            self.prompter.voice_toggled.connect(self._on_prompter_voice_toggled)
         self.prompter.closed.connect(self.on_prompter_closed)
         self.prompter.show()
         self.prompter.raise_()
         self.prompter.activateWindow()
         self.prompter.setFocus()
+        if self.remote.server is not None:
+            self.push_state()
+
+    def _on_prompter_deck_position(self, tab_idx: int, card_idx: int) -> None:
+        self.deck.active_tab = tab_idx
+        self.deck.active_card = card_idx
+        self._deck_dirty = True
+        if not self._syncing_tab and 0 <= tab_idx < self.deck_tabs.count():
+            self._syncing_tab = True
+            try:
+                self.deck_tabs.setCurrentIndex(tab_idx)
+            finally:
+                self._syncing_tab = False
+        if self.remote.server is not None:
+            self.push_state()
+        self.update_status()
 
     def _on_prompter_voice_toggled(self):
         if self.prompter is None:
@@ -247,6 +620,8 @@ class MainWindow(QMainWindow):
         self.word_tracker.stop()
         self.voice.stop()
         save_conf(self.conf)
+        if self.remote.server is not None:
+            self.push_state()
 
     # ---------- remoto ----------
     def apply_remote(self):
@@ -268,23 +643,43 @@ class MainWindow(QMainWindow):
 
     def on_remote(self, cmd: str, i: int):
         if self.prompter is None:
+            if self._app_mode() == "interview":
+                if cmd in ("toggle", "restart", "tab", "card", "prev_tab", "next_tab", "hide"):
+                    self.start_prompter()
+                    if self.prompter is not None and cmd in ("tab", "card", "prev_tab", "next_tab", "hide"):
+                        self.prompter.handle_remote(cmd, i)
+                    self.push_state()
+                return
             if cmd in ("toggle", "restart"):
                 self.start_prompter()
+                self.push_state()
             return
         self.prompter.handle_remote(cmd, i)
+        self.push_state()
 
     def push_state(self):
         p = self.prompter
-        self.remote.state = {
+        mode = self._app_mode()
+        state = {
             "open": p is not None,
             "paused": bool(p.paused) if p else True,
             "speed": int(self.conf["speed"]),
             "sections": [n for n, _ in parse_sections(self.editor.toPlainText(), self._lang())],
+            "app_mode": mode,
+            "hidden": bool(p.blanked) if p else False,
+            "tabs": [],
+            "active_tab": 0,
+            "cards": [],
+            "active_card": 0,
         }
+        if mode == "interview":
+            state.update(deck_remote_state(self._sync_deck_from_editors(), self._lang()))
+        self.remote.state = state
 
     # ---------- ajustes / ayuda ----------
     def open_settings(self):
         old_lang = self._lang()
+        old_app_mode = self._app_mode()
         d = SettingsDialog(self.conf, self)
         if d.exec():
             old_device = self.conf["input_device"]
@@ -292,25 +687,34 @@ class MainWindow(QMainWindow):
             save_conf(self.conf)
             self.voice.set_sensitivity(self.conf["sensitivity"])
             self.apply_language(old_lang)
+            self.apply_app_mode()
             self.apply_remote()
             if self.prompter is not None:
-                self.prompter.sections = parse_sections(self.prompter.text, self._lang())
-                self.prompter.build_doc()
-                self.prompter.apply_mode()
-                new_lang = resolve_speech_lang(self.conf["speech_lang"], self._lang())
-                already_tracking_same = (
-                    self.conf["voice"]
-                    and self.conf["voice_mode"] == "words"
-                    and self.word_tracker.active
-                    and self.word_tracker.lang == new_lang
-                )
-                self._configure_audio_tracking(self.prompter.text, prev_device=old_device)
-                if not already_tracking_same:
-                    self.prompter.sync_to_offset()
-                self.prompter.wake()
+                if old_app_mode != self._app_mode():
+                    self.start_prompter()
+                elif self.prompter.interview_mode:
+                    deck = self._sync_deck_from_editors()
+                    self.prompter.set_deck(deck, active_tab=deck.active_tab, active_card=deck.active_card)
+                    self.prompter.apply_mode()
+                    self.prompter.wake()
+                else:
+                    self.prompter.sections = parse_sections(self.prompter.text, self._lang())
+                    self.prompter.build_doc()
+                    self.prompter.apply_mode()
+                    new_lang = resolve_speech_lang(self.conf["speech_lang"], self._lang())
+                    already_tracking_same = (
+                        self.conf["voice"]
+                        and self.conf["voice_mode"] == "words"
+                        and self.word_tracker.active
+                        and self.word_tracker.lang == new_lang
+                    )
+                    self._configure_audio_tracking(self.prompter.text, prev_device=old_device)
+                    if not already_tracking_same:
+                        self.prompter.sync_to_offset()
+                    self.prompter.wake()
 
     def show_help(self):
-        txt = f"{APP} {__version__}\n\n{self._t('help.body')}"
+        txt = f"{APP} {__version__}\n\n{self._t('help.body')}{self._t('help.interview')}"
         if self.remote_url:
             txt += self._t("help.remote", url=self.remote_url)
         elif self.remote.error:
@@ -318,15 +722,19 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, self._t("help.title"), txt)
 
     def update_status(self):
-        n = len(parse_sections(self.editor.toPlainText(), self._lang()))
-        words = len(self.editor.toPlainText().split())
-        mins = reading_minutes(self.editor.toPlainText())
-        msg = self._t("status.summary", words=words, mins=mins, n=n)
+        if self._app_mode() == "interview":
+            deck = self._sync_deck_from_editors()
+            msg = self._t("interview.status_summary", tabs=len(deck.tabs), cards=deck.total_cards(self._lang()))
+        else:
+            n = len(parse_sections(self.editor.toPlainText(), self._lang()))
+            words = len(self.editor.toPlainText().split())
+            mins = reading_minutes(self.editor.toPlainText())
+            msg = self._t("status.summary", words=words, mins=mins, n=n)
         if self.remote_url:
             msg += self._t("status.remote", url=self.remote_url)
         elif self.remote.error:
             msg += self._t("status.remote_error", err=self.remote.error)
-        if not AUDIO_OK:
+        if not AUDIO_OK and self._app_mode() != "interview":
             msg += self._t("status.no_audio")
         self.status.showMessage(msg)
 

@@ -37,6 +37,9 @@ Abre un *issue* con:
 | `src/mirada/aligner.py` | Tokenización de guion y alineación deslizante de palabras, sin Qt |
 | `src/mirada/speech_models.py` | Catálogo de modelos EN/ES y descarga segura SHA-256, sin Qt |
 | `src/mirada/speech.py` | Seguimiento de palabras sin conexión (`sherpa-onnx`), sin Qt |
+| `src/mirada/interview.py` | Mazos de entrevista, tarjetas STAR/etiquetas y persistencia JSON `0600`, sin Qt |
+| `src/mirada/emoji.py` | Detección y fuente de respaldo para emoji en color |
+| `src/mirada/macos.py` | Nivel de ventana nativo en macOS sobre la barra de menú |
 | `src/mirada/remote.py` | Servidor del control remoto |
 | `src/mirada/prompter.py` | Ventana del prompter |
 | `src/mirada/settings.py` | Diálogo de ajustes |

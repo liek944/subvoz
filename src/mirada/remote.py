@@ -15,31 +15,80 @@ from PySide6.QtCore import QObject, Signal
 
 from .i18n import tr
 
-COMMANDS = {"toggle", "next", "prev", "faster", "slower", "fwd", "back", "restart", "section"}
+COMMANDS = {
+    "toggle", "next", "prev", "faster", "slower", "fwd", "back", "restart", "section",
+    "tab", "card", "prev_tab", "next_tab", "hide",
+}
 
 _REMOTE_TEMPLATE = Template("""<!doctype html><html lang="$lang"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>$title</title><style>
 body{margin:0;font:17px system-ui,sans-serif;background:#111;color:#eee;padding:18px}
-h1{font-size:20px;margin:0 0 14px}.row{display:flex;gap:10px;margin-bottom:10px}
-button{flex:1;min-height:64px;font-size:20px;border:0;border-radius:14px;background:#2a2a2a;color:#eee}
+h1{font-size:20px;margin:0 0 12px}.row{display:flex;gap:10px;margin-bottom:10px}
+button{flex:1;min-height:58px;font-size:19px;border:0;border-radius:14px;background:#2a2a2a;color:#eee;cursor:pointer}
 button.main{background:#ff7a59;color:#111;font-weight:700}
-#secs button{display:block;width:100%;min-height:52px;margin-bottom:8px;text-align:left;padding:0 16px;font-size:17px}
-#st{color:#999;margin:8px 0 16px;font-size:15px}</style></head><body>
+button.active{background:#ff7a59;color:#111;font-weight:700}
+#secs button,#cards button{display:block;width:100%;min-height:52px;margin-bottom:8px;text-align:left;padding:10px 16px;font-size:17px}
+#tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px;-webkit-overflow-scrolling:touch}
+#tabs button{flex:0 0 auto;min-height:44px;padding:0 14px;font-size:15px;white-space:nowrap}
+#q{width:100%;box-sizing:border-box;min-height:46px;padding:0 14px;margin-bottom:10px;border:1px solid #3a3a3a;border-radius:12px;background:#1b1b1b;color:#eee;font-size:16px}
+.tags{display:block;font-size:13px;opacity:.75;margin-top:3px}
+#st{color:#999;margin:8px 0 14px;font-size:15px}
+.empty{color:#888;font-size:15px;padding:10px 2px}</style></head><body>
 <h1>$heading</h1>
+<div id="st"></div>
+<div id="tp">
 <div class="row"><button class="main" onclick="c('toggle')">$toggle</button></div>
 <div class="row"><button onclick="c('prev')">$prev</button><button onclick="c('next')">$next</button></div>
 <div class="row"><button onclick="c('slower')">$slower</button><button onclick="c('faster')">$faster</button></div>
 <div class="row"><button onclick="c('back')">$back</button><button onclick="c('fwd')">$fwd</button></div>
 <div class="row"><button onclick="c('restart')">$restart</button></div>
-<div id="st"></div><div id="secs"></div>
+<div id="secs"></div>
+</div>
+<div id="iv" style="display:none">
+<div class="row"><button id="hidebtn" class="main" onclick="c('hide')">$hide_label</button></div>
+<div id="tabs"></div>
+<input id="q" type="search" placeholder="$search_placeholder" oninput="renderCards()">
+<div class="row"><button onclick="c('prev')">$prev_card</button><button onclick="c('next')">$next_card</button></div>
+<div class="row"><button onclick="c('back')">$back</button><button onclick="c('fwd')">$fwd</button></div>
+<div id="cards"></div>
+</div>
 <script>
 const T=encodeURIComponent(new URLSearchParams(location.search).get('t')||'');
+let lastState=null;
 async function c(cmd,i){try{await fetch('/api/cmd?t='+T+'&c='+cmd+(i!=null?'&i='+i:''),{method:'POST'})}catch(e){}load()}
-async function load(){try{const r=await fetch('/api/state?t='+T);if(!r.ok)throw 0;const s=await r.json();
+function renderCards(){
+if(!lastState||lastState.app_mode!=='interview')return;
+const d=document.getElementById('cards');d.innerHTML='';
+const q=(document.getElementById('q').value||'').trim().toLowerCase();
+const cards=lastState.cards||[];
+let shown=0;
+cards.forEach((card,i)=>{
+const tags=card.tags||[];
+const hay=(card.title+' '+tags.join(' ')).toLowerCase();
+if(q&&hay.indexOf(q)<0)return;
+shown++;
+const b=document.createElement('button');
+if(i===lastState.active_card)b.className='active';
+const t=document.createElement('span');t.textContent=(i+1)+'. '+card.title;b.appendChild(t);
+if(tags.length){const tg=document.createElement('span');tg.className='tags';tg.textContent=tags.map(x=>'['+x+']').join(' ');b.appendChild(tg)}
+b.onclick=()=>c('card',i);d.appendChild(b)});
+if(!shown){const p=document.createElement('div');p.className='empty';p.textContent=$no_cards;d.appendChild(p)}}
+async function load(){try{const r=await fetch('/api/state?t='+T);if(!r.ok)throw 0;const s=await r.json();lastState=s;
+const isIv=s.app_mode==='interview';
+document.getElementById('tp').style.display=isIv?'none':'block';
+document.getElementById('iv').style.display=isIv?'block':'none';
+if(isIv){
+const tabName=(s.tabs&&s.tabs[s.active_tab])||'';
+document.getElementById('st').textContent=(s.open?(s.hidden?$st_hidden:$st_visible):$st_closed)+' · '+$st_interview+(tabName?' · '+tabName:'');
+const hb=document.getElementById('hidebtn');hb.textContent=s.hidden?$show_js:$hide_js;hb.className=s.hidden?'':'main';
+const td=document.getElementById('tabs');td.innerHTML='';
+(s.tabs||[]).forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;if(i===s.active_tab)b.className='active';b.onclick=()=>c('tab',i);td.appendChild(b)});
+renderCards();
+}else{
 document.getElementById('st').textContent=(s.open?(s.paused?$st_paused:$st_running):$st_closed)+$st_speed+s.speed;
 const d=document.getElementById('secs');d.innerHTML='';
-s.sections.forEach((n,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+n;b.onclick=()=>c('section',i);d.appendChild(b)})}catch(e){document.getElementById('st').textContent=$st_disconnected}}
+(s.sections||[]).forEach((n,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+n;b.onclick=()=>c('section',i);d.appendChild(b)})}}catch(e){document.getElementById('st').textContent=$st_disconnected}}
 load();setInterval(load,2000);
 </script></body></html>""")
 
@@ -57,11 +106,21 @@ def remote_page(lang: str = "es") -> str:
         back=html.escape(tr(lang, "remote.back")),
         fwd=html.escape(tr(lang, "remote.fwd")),
         restart=html.escape(tr(lang, "remote.restart")),
+        hide_label=html.escape(tr(lang, "remote.hide")),
+        hide_js=json.dumps(tr(lang, "remote.hide")),
+        show_js=json.dumps(tr(lang, "remote.show")),
+        prev_card=html.escape(tr(lang, "remote.prev_card")),
+        next_card=html.escape(tr(lang, "remote.next_card")),
+        search_placeholder=html.escape(tr(lang, "remote.search_placeholder")),
+        no_cards=json.dumps(tr(lang, "remote.no_cards")),
         st_paused=json.dumps(tr(lang, "remote.st_paused")),
         st_running=json.dumps(tr(lang, "remote.st_running")),
         st_closed=json.dumps(tr(lang, "remote.st_closed")),
         st_speed=json.dumps(tr(lang, "remote.st_speed")),
         st_disconnected=json.dumps(tr(lang, "remote.st_disconnected")),
+        st_interview=json.dumps(tr(lang, "remote.st_interview")),
+        st_hidden=json.dumps(tr(lang, "remote.st_hidden")),
+        st_visible=json.dumps(tr(lang, "remote.st_visible")),
     )
 
 
@@ -139,7 +198,18 @@ class RemoteBridge(QObject):
 
     def __init__(self):
         super().__init__()
-        self.state = {"open": False, "paused": True, "speed": 0, "sections": []}
+        self.state = {
+            "open": False,
+            "paused": True,
+            "speed": 0,
+            "sections": [],
+            "app_mode": "teleprompter",
+            "hidden": False,
+            "tabs": [],
+            "active_tab": 0,
+            "cards": [],
+            "active_card": 0,
+        }
         self.token = ""
         self.lang = "es"
         self.server: ThreadingHTTPServer | None = None

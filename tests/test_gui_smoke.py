@@ -1280,3 +1280,193 @@ def test_prompter_word_y_handles_collapsed_spaces_tabs_and_emojis(qapp, tmp_path
 
     p.close()
     qapp.processEvents()
+
+
+def test_interview_prompter_isolated_cards_hotkeys_and_stealth_blank(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QImage, QKeyEvent
+
+    from mirada.audio import VoiceMeter
+    from mirada.config import load_conf
+    from mirada.interview import InterviewDeck, InterviewTab
+    from mirada.prompter import FPS_IDLE, Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(language="en", app_mode="interview", voice=False, countdown=3, notch_height=160)
+    deck = InterviewDeck(
+        tabs=[
+            InterviewTab(
+                "STAR <script>x</script>",
+                "# Conflict <img src=x> [conflict, <b>lead</b>]\n"
+                "S: Product wanted a rush.\n"
+                "R: Zero downtime.\n\n"
+                "# Second Story [ownership]\n"
+                "S: Outage on Friday.\n",
+            ),
+            InterviewTab("Questions", "# Hiring Manager [team]\n- What does 90-day success look like?\n"),
+        ],
+        active_tab=0,
+        active_card=0,
+    )
+    p = Prompter(conf, "", VoiceMeter(), deck=deck, active_tab=0, active_card=0)
+    positions: list[tuple[int, int]] = []
+    p.deck_position_changed.connect(lambda t, c: positions.append((t, c)))
+
+    assert p.interview_mode is True
+    assert p.countdown_end == 0.0
+    assert p.moving() is False
+    p.tick()
+    assert p.offset == 0.0
+    assert p.timer.interval() == FPS_IDLE
+
+    # Solo muestra la tarjeta activa, escapando HTML peligroso y sin mezclar la tarjeta 2.
+    plain = p.doc.toPlainText()
+    assert "Conflict <img src=x>" in plain
+    assert "Product wanted a rush." in plain
+    assert "Zero downtime." in plain
+    assert "Second Story" not in plain
+    assert "Outage on Friday." not in plain
+    assert "<img src=x>" not in p.doc.toHtml()
+
+    def key(k):
+        p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier))
+
+    # Cambiar de tarjeta con PgDn / 1-9 y de pestaña con ] / [ / Tab sin cuenta regresiva.
+    key(Qt.Key.Key_PageDown)
+    assert deck.active_card == 1
+    assert p.countdown_end == 0.0
+    assert "Outage on Friday." in p.doc.toPlainText()
+    assert "Product wanted a rush." not in p.doc.toPlainText()
+
+    key(Qt.Key.Key_1)
+    assert deck.active_card == 0
+
+    key(Qt.Key.Key_BracketRight)
+    assert deck.active_tab == 1 and deck.active_card == 0
+    assert "Hiring Manager" in p.doc.toPlainText()
+
+    assert p.focusNextPrevChild(False) is False
+    assert deck.active_tab == 0
+    assert positions[-2:] == [(1, 0), (0, 0)]
+
+    # Ocultar al instante (H) deja el lienzo completamente transparente sin perder geometría.
+    geom = p.geometry()
+    key(Qt.Key.Key_H)
+    assert p.blanked is True
+    img_blank = QImage(p.width(), p.height(), QImage.Format.Format_ARGB32_Premultiplied)
+    img_blank.fill(Qt.GlobalColor.transparent)
+    p.render(img_blank)
+    assert img_blank.pixelColor(p.width() // 2, p.height() // 2).alpha() == 0
+    assert p.geometry() == geom
+
+    p.handle_remote("hide", -1)
+    assert p.blanked is False
+    img_vis = QImage(p.width(), p.height(), QImage.Format.Format_ARGB32_Premultiplied)
+    img_vis.fill(Qt.GlobalColor.transparent)
+    p.render(img_vis)
+    assert img_vis.pixelColor(p.width() // 2, p.height() // 2).alpha() > 0
+
+    p.close()
+    qapp.processEvents()
+
+
+def test_mainwindow_dual_mode_tabs_remote_and_persistence(qapp, tmp_path, monkeypatch):
+    import json
+
+    from mirada import app as app_mod
+    from mirada.config import interview_deck_file
+    from mirada.settings import SettingsDialog
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    w = app_mod.MainWindow()
+    assert w.conf["app_mode"] == "teleprompter"
+    assert w.stack.currentIndex() == 0
+    assert w._actions[0][0].text() == "▶ Iniciar prompter"
+
+    # Cambiar a modo Entrevista desde la barra de herramientas.
+    w.set_app_mode("interview")
+    assert w.stack.currentIndex() == 1
+    assert w._actions[0][0].text() == "▶ Iniciar HUD"
+    assert "Entrevista" in w.status.currentMessage()
+
+    # Añadir, renombrar y eliminar pestañas.
+    initial_tabs = w.deck_tabs.count()
+    assert w.add_interview_tab("Empresa X") is True
+    assert w.deck_tabs.count() == initial_tabs + 1
+    w._tab_editors[-1].setPlainText("# Cultura [fit]\n- Equipo pequeño y autónomo.\n")
+    assert w.rename_interview_tab("Empresa ACME") is True
+    assert w.deck_tabs.tabText(w.deck_tabs.currentIndex()) == "Empresa ACME"
+    assert w._deck_dirty is True
+
+    # Guardar atómicamente en interview_deck.json y verificar persistencia.
+    w.save_internal()
+    assert w._deck_dirty is False
+    assert interview_deck_file().exists()
+    saved = json.loads(interview_deck_file().read_text(encoding="utf-8"))
+    assert saved["tabs"][-1]["title"] == "Empresa ACME"
+
+    # Remoto abre el HUD directamente en la pestaña/tarjeta solicitada y sincroniza estado.
+    w.conf["remote"] = True
+    w.conf["remote_port"] = 0
+    w.apply_remote()
+    assert w.remote.state["app_mode"] == "interview"
+    assert len(w.remote.state["tabs"]) == initial_tabs + 1
+
+    w.on_remote("tab", 1)
+    assert w.prompter is not None and w.prompter.interview_mode is True
+    assert w.deck.active_tab == 1
+    assert w.deck_tabs.currentIndex() == 1
+    assert w.remote.state["open"] is True
+    assert w.remote.state["active_tab"] == 1
+
+    w.on_remote("card", 1)
+    assert w.deck.active_card == 1
+    assert w.remote.state["active_card"] == 1
+
+    w.on_remote("hide", -1)
+    assert w.prompter.blanked is True
+    assert w.remote.state["hidden"] is True
+
+    # Eliminar pestaña recién creada; no permite eliminar la última pestaña.
+    w.deck_tabs.setCurrentIndex(w.deck_tabs.count() - 1)
+    assert w.delete_interview_tab() is True
+    assert w.deck_tabs.count() == initial_tabs
+
+    # Cambiar idioma NO sobrescribe un mazo editado por el usuario.
+    w._tab_editors[0].setPlainText("# Custom Card\nKept intact")
+    d = SettingsDialog(w.conf, w)
+    assert d.app_mode.currentData() == "interview"
+    d.language.setCurrentIndex(d.language.findData("en"))
+    d.apply()
+    w.apply_language("es")
+    assert "Kept intact" in w._tab_editors[0].toPlainText()
+
+    # Importar un .md en modo entrevista lo agrega como nueva pestaña; .json inválido avisa.
+    md_path = tmp_path / "extra.md"
+    md_path.write_text("# Imported [demo]\n- Bullet 1\n", encoding="utf-8")
+    monkeypatch.setattr(app_mod.QFileDialog, "getOpenFileName", staticmethod(lambda *a: (str(md_path), "")))
+    tabs_before = w.deck_tabs.count()
+    w.open_file()
+    assert w.deck_tabs.count() == tabs_before + 1
+    assert w.deck.tabs[-1].title == "extra"
+
+    warnings_shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_mod.QMessageBox, "warning",
+                        staticmethod(lambda _p, title, msg: warnings_shown.append((title, msg))))
+    bad_json = tmp_path / "broken.json"
+    bad_json.write_text("{not-json", encoding="utf-8")
+    monkeypatch.setattr(app_mod.QFileDialog, "getOpenFileName", staticmethod(lambda *a: (str(bad_json), "")))
+    w.open_file()
+    assert len(warnings_shown) == 1
+
+    # Exportar a archivo .json explícito.
+    out_json = tmp_path / "exported.json"
+    monkeypatch.setattr(app_mod.QFileDialog, "getSaveFileName", staticmethod(lambda *a: (str(out_json), "")))
+    assert w.save_as() is True
+    assert json.loads(out_json.read_text(encoding="utf-8"))["tabs"][-1]["title"] == "extra"
+
+    w.conf["remote"] = False
+    w.stop_prompter()
+    w.close()
+    qapp.processEvents()

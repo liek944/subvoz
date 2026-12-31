@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import AUDIO_OK, CALIBRATION_SECONDS, VoiceMeter, calibrate, input_devices
-from .config import RANGES, SPEECH_LANGS, VOICE_MODES
+from .config import APP_MODES, RANGES, SPEECH_LANGS, VOICE_MODES
 from .geometry import CAMERA_PRESETS, top_panel_height
 from .i18n import LANGUAGES, tr
 from .prompter import rect_tuple, target_screen
@@ -64,6 +64,12 @@ class SettingsDialog(QDialog):
             self.language.addItem(label, code)
         self.language.setCurrentIndex(max(0, self.language.findData(self._lang)))
         f.addRow(self._t("settings.language"), self.language)
+
+        self.app_mode = QComboBox()
+        for app_mode in APP_MODES:
+            self.app_mode.addItem(self._t(f"mode.{app_mode}"), app_mode)
+        self.app_mode.setCurrentIndex(max(0, self.app_mode.findData(conf.get("app_mode", "teleprompter"))))
+        f.addRow(self._t("settings.app_mode"), self.app_mode)
 
         self.mode = QComboBox()
         self.mode.addItem(self._t("settings.mode_notch"), "notch")
@@ -422,6 +428,7 @@ class SettingsDialog(QDialog):
     def apply(self):
         c = self.conf
         c["language"] = self.language.currentData()
+        c["app_mode"] = self.app_mode.currentData()
         c["mode"] = self.mode.currentData()
         c["notch_width_pct"] = self.nw.value()
         c["screen"] = self.screen_box.currentData()

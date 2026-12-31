@@ -122,3 +122,40 @@ def test_pick_lan_ip_prefers_real_over_docker():
 
 def test_pick_lan_ip_no_lan_falls_back():
     assert pick_lan_ip("100.97.55.101", [("utun10", "100.97.55.101", True)]) == "100.97.55.101"
+
+
+def test_interview_remote_commands_and_page(bridge):
+    got = []
+    bridge.command.connect(lambda c, i: got.append((c, i)))
+    app = QtCore.QCoreApplication.instance() or QtCore.QCoreApplication([])
+
+    for cmd, idx in (("tab", 1), ("card", 2), ("prev_tab", -1), ("next_tab", -1), ("hide", -1)):
+        suffix = f"&i={idx}" if idx >= 0 else ""
+        _req(f"{bridge.base}/api/cmd?t={TOKEN}&c={cmd}{suffix}", "POST")
+    app.processEvents()
+    assert got == [("tab", 1), ("card", 2), ("prev_tab", -1), ("next_tab", -1), ("hide", -1)]
+
+    bridge.state.update(
+        app_mode="interview",
+        hidden=True,
+        tabs=["Intro", "STAR Stories"],
+        active_tab=1,
+        cards=[{"title": "Conflict", "tags": ["conflict", "leadership"]}],
+        active_card=0,
+    )
+    state = json.loads(_req(f"{bridge.base}/api/state?t={TOKEN}").read())
+    assert state["app_mode"] == "interview"
+    assert state["hidden"] is True
+    assert state["tabs"] == ["Intro", "STAR Stories"]
+    assert state["cards"][0]["tags"] == ["conflict", "leadership"]
+
+    page_es = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert 'id="iv"' in page_es and 'id="tabs"' in page_es and 'id="q"' in page_es
+    assert "Ocultar notch" in page_es
+    assert '"👁 Ocultar notch"' not in page_es.split("<script>")[0]
+
+    bridge.lang = "en"
+    page_en = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
+    assert "Hide notch" in page_en
+    assert "Filter by title or tag" in page_en
+    assert json.dumps("No matching cards") in page_en

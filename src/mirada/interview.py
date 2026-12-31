@@ -1,0 +1,398 @@
+"""Modelo de mazos, tarjetas STAR y persistencia para el modo Entrevista (sin Qt)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import interview_deck_file
+from .i18n import tr
+
+DECK_VERSION = 1
+
+_HEADING_TAGS_RE = re.compile(r"\[([^\[\]]+)\]\s*$")
+_BULLET_RE = re.compile(r"^[-*•]\s+(.*)$")
+_STAR_LINE_RE = re.compile(
+    r"^(?:[-*•]\s+)?\*{0,2}"
+    r"(s|situation|situaci[oó]n|t|task|tarea|a|action|acci[oó]n|r|result|resultado)"
+    r"\*{0,2}\s*:\s*\*{0,2}\s*(.*)$",
+    re.IGNORECASE,
+)
+
+_STAR_CANONICAL: dict[str, str] = {
+    "s": "S",
+    "situation": "S",
+    "situacion": "S",
+    "situación": "S",
+    "t": "T",
+    "task": "T",
+    "tarea": "T",
+    "a": "A",
+    "action": "A",
+    "accion": "A",
+    "acción": "A",
+    "r": "R",
+    "result": "R",
+    "resultado": "R",
+}
+
+
+@dataclass(frozen=True)
+class InterviewBeat:
+    label: str
+    text: str
+
+
+@dataclass(frozen=True)
+class InterviewCard:
+    title: str
+    tags: tuple[str, ...]
+    body_lines: tuple[str, ...]
+    beats: tuple[InterviewBeat, ...]
+    line_index: int
+
+
+@dataclass
+class InterviewTab:
+    title: str
+    content: str = ""
+
+
+@dataclass
+class InterviewDeck:
+    tabs: list[InterviewTab] = field(default_factory=list)
+    active_tab: int = 0
+    active_card: int = 0
+
+    def clamp(self, lang: str = "es") -> InterviewDeck:
+        if not self.tabs:
+            self.active_tab = 0
+            self.active_card = 0
+            return self
+        self.active_tab = max(0, min(len(self.tabs) - 1, int(self.active_tab)))
+        cards = self.cards_for(self.active_tab, lang)
+        self.active_card = max(0, min(len(cards) - 1, int(self.active_card))) if cards else 0
+        return self
+
+    def cards_for(self, tab_index: int, lang: str = "es") -> list[InterviewCard]:
+        if not (0 <= tab_index < len(self.tabs)):
+            return []
+        return parse_cards(self.tabs[tab_index].content, lang)
+
+    def current_tab(self) -> InterviewTab | None:
+        if not self.tabs:
+            return None
+        idx = max(0, min(len(self.tabs) - 1, int(self.active_tab)))
+        return self.tabs[idx]
+
+    def current_card(self, lang: str = "es") -> InterviewCard | None:
+        cards = self.cards_for(self.active_tab, lang)
+        if not cards:
+            return None
+        idx = max(0, min(len(cards) - 1, int(self.active_card)))
+        return cards[idx]
+
+    def total_cards(self, lang: str = "es") -> int:
+        return sum(len(parse_cards(tab.content, lang)) for tab in self.tabs)
+
+
+def parse_star_line(line: str) -> tuple[str, str] | None:
+    """Detecta prefijos STAR (S:/T:/A:/R: y variantes ES/EN) y devuelve (letra, texto)."""
+    m = _STAR_LINE_RE.match(line.strip())
+    if not m:
+        return None
+    label = _STAR_CANONICAL.get(m.group(1).lower())
+    if not label:
+        return None
+    return (label, m.group(2).strip())
+
+
+def _parse_heading(raw: str, card_num: int, lang: str) -> tuple[str, tuple[str, ...]]:
+    text = raw.lstrip("#").strip()
+    tags: list[str] = []
+    seen: set[str] = set()
+    m = _HEADING_TAGS_RE.search(text)
+    if m:
+        text = text[:m.start()].strip()
+        for part in re.split(r"[,;]", m.group(1)):
+            tag = part.strip().lower()
+            if tag and tag not in seen:
+                seen.add(tag)
+                tags.append(tag)
+    title = text or tr(lang, "interview.card_default", n=card_num)
+    return title, tuple(tags)
+
+
+def _trim_blank_edges(lines: list[str]) -> tuple[str, ...]:
+    start = 0
+    end = len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return tuple(lines[start:end])
+
+
+def _extract_beats(body_lines: tuple[str, ...]) -> tuple[InterviewBeat, ...]:
+    beats: list[InterviewBeat] = []
+    for line in body_lines:
+        s = line.strip()
+        if not s:
+            continue
+        star = parse_star_line(s)
+        if star is not None:
+            beats.append(InterviewBeat(label=star[0], text=star[1]))
+            continue
+        bm = _BULLET_RE.match(s)
+        if bm:
+            txt = bm.group(1).strip()
+            if txt:
+                beats.append(InterviewBeat(label="", text=txt))
+    return tuple(beats)
+
+
+def parse_cards(content: str, lang: str = "es") -> list[InterviewCard]:
+    """Divide una pestaña Markdown en tarjetas aisladas usando líneas `#`."""
+    cards: list[InterviewCard] = []
+    cur_title: str | None = None
+    cur_tags: tuple[str, ...] = ()
+    cur_line = 0
+    cur_body: list[str] = []
+
+    def flush() -> None:
+        if cur_title is None:
+            return
+        trimmed = _trim_blank_edges(cur_body)
+        cards.append(
+            InterviewCard(
+                title=cur_title,
+                tags=cur_tags,
+                body_lines=trimmed,
+                beats=_extract_beats(trimmed),
+                line_index=cur_line,
+            )
+        )
+
+    for idx, line in enumerate(content.splitlines()):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            flush()
+            cur_title, cur_tags = _parse_heading(stripped, len(cards) + 1, lang)
+            cur_line = idx
+            cur_body = []
+        else:
+            if cur_title is None:
+                if not stripped:
+                    continue
+                cur_title = tr(lang, "interview.card_default", n=1)
+                cur_tags = ()
+                cur_line = idx
+            cur_body.append(stripped)
+    flush()
+    return cards
+
+
+_SAMPLE_TABS_ES: tuple[tuple[str, str], ...] = (
+    (
+        "Presentación",
+        """# Sobre mí [intro, perfil]
+- 6+ años construyendo productos backend y de escritorio en Python y Linux.
+- Enfoque en fiabilidad, baja latencia y experiencia de usuario clara.
+- Último proyecto: reduje incidentes en producción en un 40 % automatizando despliegues.
+
+# Por qué este puesto [motivación, empresa]
+- Me atrae el reto técnico del producto y su foco en ingeniería pragmática.
+- Quiero aportar experiencia en arquitectura escalable y mentoría de equipo.
+""",
+    ),
+    (
+        "Historias STAR",
+        """# Desacuerdo técnico con Producto [conflicto, liderazgo]
+S: Producto pidió lanzar una integración en 1 semana sin pruebas de carga.
+T: Acordar un alcance seguro sin frenar la fecha comprometida con el cliente.
+A: Propuse un MVP detrás de feature flag, medí cuellos de botella en staging y alineé riesgos con datos.
+R: Lanzamos a tiempo con 0 caídas y la fase 2 llegó 10 días después con +28 % adopción.
+
+# Incidente crítico en producción [crisis, ownership]
+S: Un pico de tráfico triplicó la latencia de pagos el viernes por la tarde.
+T: Restaurar el servicio en menos de 15 min y evitar que se repitiera.
+A: Activé circuit breaker, aislé la consulta sin índice y desplegué el parche con métricas en vivo.
+R: Recuperación en 9 min, p95 bajó de 1.8 s a 190 ms y añadimos alertas preventivas.
+""",
+    ),
+    (
+        "Técnico",
+        """# Diseño de sistemas [arquitectura, tradeoffs]
+- Aclarar requisitos: tráfico estimado, consistencia vs disponibilidad, SLA.
+- Empezar simple: API + caché + cola asíncrona + observabilidad.
+- Explicar cuellos de botella y plan de migración incremental.
+
+# Depuración compleja [debugging, fiabilidad]
+- Reproducir primero con datos mínimos y medir antes de tocar código.
+- Aislar causa raíz vs síntoma; cerrar siempre con test de regresión.
+""",
+    ),
+    (
+        "Preguntas",
+        """# Para el Hiring Manager [equipo, roadmap]
+- ¿Cómo se ve el éxito en los primeros 90 días en este rol?
+- ¿Cuál es el mayor reto técnico del equipo este semestre?
+
+# Para ingeniería [cultura, proceso]
+- ¿Cómo equilibran deuda técnica y entregas de producto?
+- ¿Cómo manejan guardias, postmortems y revisiones de diseño?
+""",
+    ),
+)
+
+_SAMPLE_TABS_EN: tuple[tuple[str, str], ...] = (
+    (
+        "Intro",
+        """# About Me [intro, background]
+- 6+ years building reliable Python, backend, and Linux desktop products.
+- Focus on clean architecture, observability, and calm execution under pressure.
+- Recent highlight: cut production incidents by 40% via automated release gates.
+
+# Why This Role [motivation, company]
+- Drawn to the product's technical depth and pragmatic engineering culture.
+- Excited to contribute systems ownership and mentor teammates as the team scales.
+""",
+    ),
+    (
+        "STAR Stories",
+        """# Scope Disagreement with PM [conflict, leadership]
+S: Product wanted a partner integration shipped in 1 week without load testing.
+T: Deliver on the customer commitment without risking checkout reliability.
+A: Proposed a feature-flagged MVP, ran staging load probes, and shared concrete latency data.
+R: Shipped on time with zero downtime; phase 2 followed 10 days later with +28% adoption.
+
+# High-Severity Production Incident [deadline, ownership]
+S: A traffic spike tripled payment latency on a Friday afternoon.
+T: Restore service within 15 minutes and prevent recurrence.
+A: Enabled circuit breakers, isolated an unindexed query, and rolled out a verified hotfix.
+R: Recovered in 9 minutes, cut p95 from 1.8 s to 190 ms, and added regression alerts.
+""",
+    ),
+    (
+        "Tech & Role",
+        """# System Design Checklist [system-design, tradeoffs]
+- Clarify scope first: QPS, read/write ratio, consistency vs availability, latency SLA.
+- Start simple: stateless API, cache, bounded queue, metrics & tracing.
+- Call out failure modes, bottlenecks, and zero-downtime rollout.
+
+# Debugging Approach [debugging, reliability]
+- Reproduce minimally and inspect telemetry before changing code.
+- Separate root cause from symptoms; lock in a regression test.
+""",
+    ),
+    (
+        "Questions to Ask",
+        """# For the Hiring Manager [team, roadmap]
+- What does a strong first 90 days look like in this role?
+- What is the hardest technical bottleneck the team faces this half?
+
+# For Engineering Peers [culture, engineering]
+- How does the team balance product velocity with technical debt?
+- How do design reviews and incident postmortems work in practice?
+""",
+    ),
+)
+
+
+def sample_deck(lang: str = "es") -> InterviewDeck:
+    rows = _SAMPLE_TABS_EN if lang == "en" else _SAMPLE_TABS_ES
+    return InterviewDeck(
+        tabs=[InterviewTab(title=title, content=content) for title, content in rows],
+        active_tab=0,
+        active_card=0,
+    )
+
+
+def is_sample_deck(deck: InterviewDeck, lang: str) -> bool:
+    """Devuelve True si el mazo coincide exactamente con el mazo de ejemplo de `lang`."""
+    ref = sample_deck(lang)
+    if len(deck.tabs) != len(ref.tabs):
+        return False
+    return all(
+        a.title.strip() == b.title.strip() and a.content.strip() == b.content.strip()
+        for a, b in zip(deck.tabs, ref.tabs, strict=True)
+    )
+
+
+def deck_to_dict(deck: InterviewDeck) -> dict:
+    return {
+        "version": DECK_VERSION,
+        "active_tab": int(deck.active_tab),
+        "active_card": int(deck.active_card),
+        "tabs": [{"title": t.title, "content": t.content} for t in deck.tabs],
+    }
+
+
+def sanitize_deck(raw: object, lang: str = "es") -> InterviewDeck:
+    """Valida datos cargados de disco y cae al mazo de ejemplo si no hay pestañas válidas."""
+    if not isinstance(raw, dict):
+        return sample_deck(lang)
+    raw_tabs = raw.get("tabs")
+    if not isinstance(raw_tabs, list):
+        return sample_deck(lang)
+
+    tabs: list[InterviewTab] = []
+    for entry in raw_tabs:
+        if not isinstance(entry, dict):
+            continue
+        raw_title = entry.get("title")
+        raw_content = entry.get("content")
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
+        if not title:
+            title = tr(lang, "interview.tab_default", n=len(tabs) + 1)
+        content = raw_content if isinstance(raw_content, str) else ""
+        tabs.append(InterviewTab(title=title, content=content))
+
+    if not tabs:
+        return sample_deck(lang)
+
+    raw_tab = raw.get("active_tab", 0)
+    raw_card = raw.get("active_card", 0)
+    active_tab = int(raw_tab) if isinstance(raw_tab, int | float) and not isinstance(raw_tab, bool) else 0
+    active_card = int(raw_card) if isinstance(raw_card, int | float) and not isinstance(raw_card, bool) else 0
+    return InterviewDeck(tabs=tabs, active_tab=active_tab, active_card=active_card).clamp(lang)
+
+
+def load_deck(lang: str = "es", path: Path | None = None) -> InterviewDeck:
+    target = path or interview_deck_file()
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return sample_deck(lang)
+    return sanitize_deck(raw, lang)
+
+
+def save_deck(deck: InterviewDeck, path: Path | None = None) -> None:
+    """Guarda el mazo de forma atómica con permisos 0600."""
+    target = path or interview_deck_file()
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = target.with_suffix(".json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        f = os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+    with f:
+        f.write(json.dumps(deck_to_dict(deck), indent=2, ensure_ascii=False))
+    tmp.replace(target)
+
+
+def deck_remote_state(deck: InterviewDeck, lang: str = "es") -> dict:
+    """Serializa pestañas y tarjetas activas para el control remoto."""
+    deck.clamp(lang)
+    cards = deck.cards_for(deck.active_tab, lang)
+    return {
+        "tabs": [t.title for t in deck.tabs],
+        "active_tab": deck.active_tab,
+        "cards": [{"title": c.title, "tags": list(c.tags)} for c in cards],
+        "active_card": deck.active_card,
+    }

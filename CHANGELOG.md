@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Modo Entrevista (dual-mode)**: nuevo modo *Entrevista* junto al teleprompter clásico (selector en barra de herramientas y Ajustes) con editor de pestañas múltiples (`~/.config/mirada/interview_deck.json`, guardado atómico `0600`), tarjetas aisladas en el notch con formato STAR (`S:`/`T:`/`A:`/`R:`) y etiquetas `[etiqueta]`, ocultado instantáneo (`H` o remoto), atajos (`[`/`]`/`Tab` para pestañas, `RePág`/`AvPág`/`1-9` para tarjetas) y control remoto en el teléfono con selector de pestañas y búsqueda en vivo.
 - **macOS (experimental)**: el notch puede ponerse sobre la barra de menú y ya no desaparece al cambiar de app. Instalación con `uv tool install` o `pipx`; ver el README.
 - **Control remoto con VPN**: muestra la IP de la red local (Wi-Fi/Ethernet) en lugar del túnel VPN (Tailscale, WireGuard) o puentes virtuales cuando hay una VPN activa.
 - **Emoji en color** en el prompter y en el editor, por ejemplo como recordatorios visuales (🙂 sonreír, ⏸️ pausa). En Fedora 43+ y otros sistemas con la fuente de emoji COLRv1 salían como espacios en blanco: el Qt incluido no sabe dibujar ese formato. Ahora Mirada lo detecta al arrancar y usa una copia incluida de Noto Color Emoji (OFL-1.1); donde los emoji del sistema ya funcionan no cambia nada.

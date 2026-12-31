@@ -25,6 +25,7 @@ from .audio import VoiceMeter
 from .config import APP, DEFAULTS, is_hex_color, parse_sections
 from .geometry import fit_floating, notch_rect
 from .i18n import tr
+from .interview import InterviewDeck, parse_star_line
 from .macos import float_above_menu_bar
 from .speech import WordTracker
 
@@ -52,14 +53,32 @@ def target_screen(conf: dict):
 class Prompter(QWidget):
     closed = Signal()
     voice_toggled = Signal()
+    deck_position_changed = Signal(int, int)
 
-    def __init__(self, conf: dict, text: str, voice: VoiceMeter, tracker: WordTracker | None = None):
+    def __init__(
+        self,
+        conf: dict,
+        text: str,
+        voice: VoiceMeter,
+        tracker: WordTracker | None = None,
+        *,
+        deck: InterviewDeck | None = None,
+        active_tab: int = 0,
+        active_card: int = 0,
+    ):
         super().__init__(None)
         self.conf = conf
         self.voice = voice
         self.tracker = tracker
         self.text = text
-        self.sections = parse_sections(text, conf.get("language", "es"))
+        self.deck: InterviewDeck | None = deck
+        self.interview_mode = deck is not None
+        self.blanked = False
+        if self.deck is not None:
+            self.deck.active_tab = int(active_tab)
+            self.deck.active_card = int(active_card)
+            self.deck.clamp(conf.get("language", "es"))
+        self.sections = [] if self.interview_mode else parse_sections(text, conf.get("language", "es"))
         self.offset = 0.0
         self._target_offset = 0.0
         self._last_word_idx = -1
@@ -165,6 +184,41 @@ class Prompter(QWidget):
             self.apply_mode()
 
     # ---------- documento ----------
+    def _build_interview_html(self, accent: str, text_color: str) -> str:
+        assert self.deck is not None
+        lang = self.conf.get("language", "es")
+        fs = int(self.conf["font_size"])
+        card = self.deck.current_card(lang)
+        if card is None:
+            empty = html.escape(self._t("interview.empty_card"))
+            return f'<p style="color:#9a9aa6;font-size:{max(10, int(fs * 0.72))}pt">{empty}</p>'
+        parts = [
+            f'<p style="color:{accent};font-weight:700;font-size:{max(10, int(fs * 0.85))}pt;'
+            f'margin-top:2px;margin-bottom:4px">{html.escape(card.title)}</p>'
+        ]
+        if card.tags:
+            tags_txt = "  ".join(f"[{html.escape(tag)}]" for tag in card.tags)
+            parts.append(
+                f'<p style="color:#a8a8b8;font-size:{max(9, int(fs * 0.52))}pt;'
+                f'margin-top:0;margin-bottom:8px">{tags_txt}</p>'
+            )
+        for line in card.body_lines:
+            s = line.strip()
+            if not s:
+                parts.append('<p style="margin:0">&nbsp;</p>')
+                continue
+            star = parse_star_line(s)
+            if star is not None:
+                label, body = star
+                parts.append(
+                    f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
+                    f'<span style="color:{accent};font-weight:700">{html.escape(label)}:</span> '
+                    f'{html.escape(body)}</p>'
+                )
+            else:
+                parts.append(f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">{html.escape(s)}</p>')
+        return "".join(parts)
+
     def build_doc(self):
         c = self.conf
         f = QFont()
@@ -176,6 +230,12 @@ class Prompter(QWidget):
         self.doc.setDefaultTextOption(opt)
         accent = html.escape(c["accent_color"] if is_hex_color(c["accent_color"]) else DEFAULTS["accent_color"])
         text_color = html.escape(c["text_color"] if is_hex_color(c["text_color"]) else DEFAULTS["text_color"])
+        if self.interview_mode:
+            self.words = []
+            self.sections = []
+            self.doc.setHtml(self._build_interview_html(accent, text_color))
+            self.relayout()
+            return
         parts = []
         for line in self.text.splitlines():
             s = line.strip()
@@ -312,6 +372,8 @@ class Prompter(QWidget):
         return self.text_rect().height() * 0.22
 
     def using_word_tracking(self) -> bool:
+        if self.interview_mode:
+            return False
         return (
             bool(self.conf.get("voice"))
             and self.conf.get("voice_mode") == "words"
@@ -343,8 +405,75 @@ class Prompter(QWidget):
     def restart(self):
         self.offset = 0.0
         self.paused = False
+        if self.interview_mode:
+            self.countdown_end = 0.0
+            self._target_offset = 0.0
+            self._following_word = False
+            self.wake()
+            return
         self.countdown_end = time.monotonic() + int(self.conf["countdown"])
         self.sync_to_offset(-1)
+
+    def toggle_blank(self, blank: bool | None = None):
+        self.blanked = (not self.blanked) if blank is None else bool(blank)
+        self.wake()
+
+    def set_deck(self, deck: InterviewDeck, *, active_tab: int | None = None, active_card: int | None = None):
+        self.deck = deck
+        self.interview_mode = True
+        if active_tab is not None:
+            self.deck.active_tab = int(active_tab)
+        if active_card is not None:
+            self.deck.active_card = int(active_card)
+        self.deck.clamp(self.conf.get("language", "es"))
+        self.offset = 0.0
+        self._target_offset = 0.0
+        self.countdown_end = 0.0
+        self.build_doc()
+        self.wake()
+
+    def select_tab(self, i: int):
+        if self.deck is None or not self.deck.tabs:
+            return
+        lang = self.conf.get("language", "es")
+        self.deck.active_tab = max(0, min(len(self.deck.tabs) - 1, int(i)))
+        self.deck.active_card = 0
+        self.deck.clamp(lang)
+        self.offset = 0.0
+        self._target_offset = 0.0
+        self.countdown_end = 0.0
+        self.build_doc()
+        self.deck_position_changed.emit(self.deck.active_tab, self.deck.active_card)
+        self.wake()
+
+    def next_tab(self, step: int):
+        if self.deck is None or not self.deck.tabs:
+            return
+        self.select_tab(self.deck.active_tab + step)
+
+    def select_card(self, i: int):
+        if self.deck is None:
+            return
+        lang = self.conf.get("language", "es")
+        cards = self.deck.cards_for(self.deck.active_tab, lang)
+        if not cards:
+            return
+        self.deck.active_card = max(0, min(len(cards) - 1, int(i)))
+        self.offset = 0.0
+        self._target_offset = 0.0
+        self.countdown_end = 0.0
+        self.build_doc()
+        self.deck_position_changed.emit(self.deck.active_tab, self.deck.active_card)
+        self.wake()
+
+    def next_card(self, step: int):
+        if self.deck is None:
+            return
+        lang = self.conf.get("language", "es")
+        cards = self.deck.cards_for(self.deck.active_tab, lang)
+        if not cards:
+            return
+        self.select_card(self.deck.active_card + step)
 
     def toggle_pause(self):
         self.paused = not self.paused
@@ -383,6 +512,33 @@ class Prompter(QWidget):
 
     def handle_remote(self, cmd: str, i: int):
         self.wake()
+        if cmd == "hide":
+            self.toggle_blank()
+            return
+        if self.interview_mode:
+            if cmd == "tab":
+                self.select_tab(i)
+            elif cmd == "prev_tab":
+                self.next_tab(-1)
+            elif cmd == "next_tab":
+                self.next_tab(1)
+            elif cmd == "card":
+                self.select_card(i)
+            elif cmd == "next":
+                self.next_card(1)
+            elif cmd == "prev":
+                self.next_card(-1)
+            elif cmd == "fwd":
+                self.offset = min(self.max_offset(), self.offset + self.text_rect().height() * 0.5)
+                self._target_offset = self.offset
+            elif cmd == "back":
+                self.offset = max(0.0, self.offset - self.text_rect().height() * 0.5)
+                self._target_offset = self.offset
+            elif cmd == "restart":
+                self.restart()
+            elif cmd == "toggle":
+                self.toggle_blank()
+            return
         if cmd == "toggle":
             self.toggle_pause()
         elif cmd == "next":
@@ -405,6 +561,8 @@ class Prompter(QWidget):
             self.jump_section(i)
 
     def moving(self) -> bool:
+        if self.interview_mode:
+            return False
         if self.paused or time.monotonic() < self.countdown_end:
             return False
         if self.hovering and self.conf["hover_pause"]:
@@ -417,6 +575,13 @@ class Prompter(QWidget):
         now = time.monotonic()
         dt = max(0.0, min(0.1, now - self._last))
         self._last = now
+        if self.interview_mode:
+            self._following_word = False
+            self._target_offset = self.offset
+            if self.timer.interval() != FPS_IDLE:
+                self.timer.setInterval(FPS_IDLE)
+            self.update()
+            return
         effective_paused = (
             self.paused
             or now < self.countdown_end
@@ -463,6 +628,12 @@ class Prompter(QWidget):
         self.update()
 
     # ---------- eventos ----------
+    def focusNextPrevChild(self, next_child: bool) -> bool:
+        if self.interview_mode:
+            self.next_tab(1 if next_child else -1)
+            return False
+        return super().focusNextPrevChild(next_child)
+
     def keyPressEvent(self, e):
         self.wake()
         k = e.key()
@@ -472,6 +643,39 @@ class Prompter(QWidget):
             self.move_camera(-step)
         elif k == K.Key_Right:
             self.move_camera(step)
+        elif k == K.Key_M:
+            self.conf["mirror"] = not self.conf["mirror"]
+        elif k == K.Key_N:
+            self.toggle_mode()
+        elif k in (K.Key_Plus, K.Key_Equal):
+            self.change_font(2)
+        elif k == K.Key_Minus:
+            self.change_font(-2)
+        elif k == K.Key_Escape:
+            self.close()
+        elif self.interview_mode:
+            if k == K.Key_BracketLeft:
+                self.next_tab(-1)
+            elif k == K.Key_BracketRight:
+                self.next_tab(1)
+            elif k == K.Key_PageUp:
+                self.next_card(-1)
+            elif k == K.Key_PageDown:
+                self.next_card(1)
+            elif K.Key_1 <= k <= K.Key_9:
+                self.select_card(k - K.Key_1)
+            elif k == K.Key_H:
+                self.toggle_blank()
+            elif k == K.Key_Home:
+                self.restart()
+            elif k == K.Key_Up:
+                self.offset = max(0.0, self.offset - 40.0)
+                self._target_offset = self.offset
+            elif k == K.Key_Down:
+                self.offset = min(self.max_offset(), self.offset + 40.0)
+                self._target_offset = self.offset
+            else:
+                super().keyPressEvent(e)
         elif k == K.Key_Space:
             self.toggle_pause()
         elif k == K.Key_Up:
@@ -491,18 +695,8 @@ class Prompter(QWidget):
             self.voice_toggled.emit()
             if self.conf["voice"]:
                 self.sync_to_offset()
-        elif k == K.Key_M:
-            self.conf["mirror"] = not self.conf["mirror"]
-        elif k == K.Key_N:
-            self.toggle_mode()
-        elif k in (K.Key_Plus, K.Key_Equal):
-            self.change_font(2)
-        elif k == K.Key_Minus:
-            self.change_font(-2)
         elif K.Key_1 <= k <= K.Key_9:
             self.jump_section(k - K.Key_1)
-        elif k == K.Key_Escape:
-            self.close()
         else:
             super().keyPressEvent(e)
 
@@ -529,8 +723,8 @@ class Prompter(QWidget):
         if e.button() == Qt.MouseButton.LeftButton:
             self.activateWindow()
             self.setFocus()
-            # botón de pausa (esquina superior derecha)
-            if self.pause_rect().contains(e.position()):
+            # botón de pausa (esquina superior derecha, solo teleprompter)
+            if not self.interview_mode and self.pause_rect().contains(e.position()):
                 self.toggle_pause()
                 return
             if self.conf["mode"] == "floating":
@@ -548,12 +742,24 @@ class Prompter(QWidget):
 
     def contextMenuEvent(self, e):
         m = QMenu(self)
-        m.addAction(self._t("prompter.menu_pause"), self.toggle_pause)
-        m.addAction(self._t("prompter.menu_restart"), self.restart)
-        if self.sections:
-            sm = m.addMenu(self._t("prompter.menu_section"))
-            for i, (name, _) in enumerate(self.sections):
-                sm.addAction(f"{i + 1}. {name}", lambda i=i: self.jump_section(i))
+        if self.interview_mode and self.deck is not None:
+            m.addAction(self._t("prompter.menu_hide"), self.toggle_blank)
+            if self.deck.tabs:
+                tm = m.addMenu(self._t("prompter.menu_tab"))
+                for i, tab in enumerate(self.deck.tabs):
+                    tm.addAction(f"{i + 1}. {tab.title}", lambda i=i: self.select_tab(i))
+            cards = self.deck.cards_for(self.deck.active_tab, self.conf.get("language", "es"))
+            if cards:
+                cm = m.addMenu(self._t("prompter.menu_card"))
+                for i, card in enumerate(cards):
+                    cm.addAction(f"{i + 1}. {card.title}", lambda i=i: self.select_card(i))
+        else:
+            m.addAction(self._t("prompter.menu_pause"), self.toggle_pause)
+            m.addAction(self._t("prompter.menu_restart"), self.restart)
+            if self.sections:
+                sm = m.addMenu(self._t("prompter.menu_section"))
+                for i, (name, _) in enumerate(self.sections):
+                    sm.addAction(f"{i + 1}. {name}", lambda i=i: self.jump_section(i))
         m.addSeparator()
         m.addAction(self._t("prompter.menu_mode"), self.toggle_mode)
         m.addAction(self._t("prompter.menu_mirror"), lambda: self.conf.__setitem__("mirror", not self.conf["mirror"]))
@@ -573,6 +779,8 @@ class Prompter(QWidget):
         return QRectF(self.width() - 34, 6, 26, 18)
 
     def paintEvent(self, e):
+        if self.blanked:
+            return
         c = self.conf
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -595,7 +803,7 @@ class Prompter(QWidget):
         p.fillPath(path, bg)
 
         # haz de voz (barra superior que responde al volumen)
-        if c["voice"] and self.voice.stream is not None:
+        if not self.interview_mode and c["voice"] and self.voice.stream is not None:
             lvl = self.voice.level
             bw = w * (0.08 + 0.84 * lvl)
             col = QColor(c["accent_color"])
@@ -626,36 +834,53 @@ class Prompter(QWidget):
         p.fillRect(QRectF(0, tr.bottom() - grad_h, w, grad_h), grad)
         p.restore()
 
-        # icono de pausa / reproducción
-        pr = self.pause_rect()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 140 if self.hovering else 70))
-        if self.paused:
-            tri = QPainterPath()
-            tri.moveTo(pr.left() + 8, pr.top() + 2)
-            tri.lineTo(pr.left() + 20, pr.center().y())
-            tri.lineTo(pr.left() + 8, pr.bottom() - 2)
-            tri.closeSubpath()
-            p.drawPath(tri)
-        else:
-            p.drawRect(QRectF(pr.left() + 7, pr.top() + 2, 4, pr.height() - 4))
-            p.drawRect(QRectF(pr.left() + 15, pr.top() + 2, 4, pr.height() - 4))
+        # icono de pausa / reproducción (solo teleprompter)
+        if not self.interview_mode:
+            pr = self.pause_rect()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 140 if self.hovering else 70))
+            if self.paused:
+                tri = QPainterPath()
+                tri.moveTo(pr.left() + 8, pr.top() + 2)
+                tri.lineTo(pr.left() + 20, pr.center().y())
+                tri.lineTo(pr.left() + 8, pr.bottom() - 2)
+                tri.closeSubpath()
+                p.drawPath(tri)
+            else:
+                p.drawRect(QRectF(pr.left() + 7, pr.top() + 2, 4, pr.height() - 4))
+                p.drawRect(QRectF(pr.left() + 15, pr.top() + 2, 4, pr.height() - 4))
 
         # velocidad / estado pequeño
         p.setPen(QColor(255, 255, 255, 110))
         f = QFont()
         f.setPointSize(8)
         p.setFont(f)
-        if self.using_word_tracking():
-            status = self._t("prompter.status_words")
+        if self.interview_mode and self.deck is not None:
+            lang = c.get("language", "es")
+            tab = self.deck.current_tab()
+            tab_title = tab.title if tab is not None else ""
+            cards = self.deck.cards_for(self.deck.active_tab, lang)
+            if cards:
+                status = self._t(
+                    "prompter.status_interview",
+                    tab=tab_title,
+                    card=self.deck.active_card + 1,
+                    total=len(cards),
+                )
+            else:
+                status = self._t("prompter.status_interview_empty", tab=tab_title)
+            p.drawText(QRectF(10, 4, w - 20, 16), Qt.AlignmentFlag.AlignLeft, status)
         else:
-            status = f"{int(c['speed'])} px/s"
-            if c["voice"]:
-                key = "prompter.status_voice" if self.voice.stream is not None else "prompter.status_no_mic"
-                status += self._t(key)
-        if self.hovering and c["hover_pause"]:
-            status += self._t("prompter.status_hover")
-        p.drawText(QRectF(10, 4, w / 2, 16), Qt.AlignmentFlag.AlignLeft, status)
+            if self.using_word_tracking():
+                status = self._t("prompter.status_words")
+            else:
+                status = f"{int(c['speed'])} px/s"
+                if c["voice"]:
+                    key = "prompter.status_voice" if self.voice.stream is not None else "prompter.status_no_mic"
+                    status += self._t(key)
+            if self.hovering and c["hover_pause"]:
+                status += self._t("prompter.status_hover")
+            p.drawText(QRectF(10, 4, w / 2, 16), Qt.AlignmentFlag.AlignLeft, status)
 
         # cuenta regresiva
         left = self.countdown_end - time.monotonic()

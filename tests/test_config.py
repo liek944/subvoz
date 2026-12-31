@@ -145,3 +145,15 @@ def test_voice_mode_and_speech_lang_validated():
         c = sanitize({"voice_mode": bad, "speech_lang": bad})
         assert c["voice_mode"] == "volume"
         assert c["speech_lang"] == "auto"
+
+
+def test_app_mode_validated_and_deck_path(tmp_path, monkeypatch):
+    from mirada.config import APP_MODES, interview_deck_file
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert APP_MODES == ("teleprompter", "interview")
+    assert sanitize({})["app_mode"] == "teleprompter"
+    assert sanitize({"app_mode": "interview"})["app_mode"] == "interview"
+    for bad in ("cards", 42, None, False):
+        assert sanitize({"app_mode": bad})["app_mode"] == "teleprompter"
+    assert interview_deck_file() == tmp_path / "mirada" / "interview_deck.json"

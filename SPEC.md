@@ -1,18 +1,18 @@
 # Mirada — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-01 (Round 1 Completed; Round 2 `SPEECH-01` & `SPEECH-02` Completed)  
-**Baseline Verified:** 90/90 tests passing across 8 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `61 passed, 2 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing, `bash -n install.sh` passing, Qt-free import check passing  
-**Prior Releases:** `v0.1.0` through `v0.4.1`, plus `v0.5.0` landed on `main` (`69364c2`); `SPEECH-01` landed on `feat/SPEECH-01-word-tracking` (`4c7e584`); `SPEECH-02` landed on `fix/SPEECH-02-word-tracking-hardening`  
-**Active Roadmap:** Round 2 — Offline Word-Tracking Teleprompter (`SPEECH-01` through `SPEECH-02`, `2/2 COMPLETED`; Round 1 `I18N-01`, `HARDEN-01`–`HARDEN-04` `5/5 COMPLETED`)
+**Updated:** 2026-12-31 (Round 1 & Round 2 Completed; Upstream merge `b1d52ce`; Round 3 `INT-01` Completed)  
+**Baseline Verified:** 109/109 tests passing across 10 suites (`QT_QPA_PLATFORM=offscreen pytest -v` via `PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages"`; `70 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/mirada.desktop` passing, `appstreamcli validate --no-net data/io.github.jleiva831.mirada.metainfo.xml` passing, `node --check` on ES/EN remote JS passing, Qt-free 8/8 import check passing  
+**Prior Releases:** `v0.1.0` through `v0.4.1`, plus `v0.5.0` landed on `main` (`69364c2`); `SPEECH-01` (`4c7e584`) & `SPEECH-02` completed; upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); `INT-01` completed on `feat/INT-01-interview-tabs-cards-remote`  
+**Active Roadmap:** Round 3 — Dual-Mode Interview & Cue-Card HUD (`INT-01` through `INT-03`, `1/3 COMPLETED`; Round 1 `5/5`, Round 2 `2/2` COMPLETED)
 
 ---
 
 ## Executive Summary
 
-**What this repo does:** Mirada is a Linux desktop teleprompter (Python 3.10+ / PySide6 / NumPy / sounddevice, with optional `sherpa-onnx` offline speech recognition) that displays a script in an always-on-top notch strip directly under the webcam or in a resizable floating window, advances text automatically while the user speaks using local volume tracking with 3-second noise calibration or offline EN/ES word tracking, jumps between `#` sections, and offers an optional local-Wi-Fi HTTP remote control. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages.  
-**Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone streaming ~47 chunks/s at 48 kHz / `blocksize=1024`, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
+**What this repo does:** Mirada is a Linux (and experimental macOS) desktop teleprompter and dual-mode interview cue-card HUD (Python 3.10+ / PySide6 / NumPy / sounddevice, with optional `sherpa-onnx` offline speech recognition). In classic **Teleprompter** mode, it displays a continuous script in an always-on-top notch strip under the webcam or a floating window, advancing while the user speaks (volume or offline EN/ES word tracking) and jumping between `#` sections. In Round 3 **Interview** mode (Path 2 dual-mode evolution), it adds multi-tab cue-card decks, isolated glanceable STAR scenario cards with competency tags and answer pacing, tabbed/searchable phone remote switching, and optional offline voice beat tracking. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages.  
+**Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, plus experimental macOS Cocoa, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone streaming ~47 chunks/s at 48 kHz / `blocksize=1024`, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`, findings #1–#14) and Round 2 (`SPEECH-01` and `SPEECH-02`, findings #15–#19) are complete and pass all 90 tests and lint/metadata gates.  
-**Lean Opportunity:** Completed in `HARDEN-04` (Round 1) and `SPEECH-02` (Round 2 #18–#19: deduplicated `word_index_for_block`, dropped redundant `seek_word` / double-seek plumbing and private widget-field writes in `app.py`, and removed unused `WordTracker.last_heard` and `SettingsDialog._dl_thread` fields).
+**Verdict:** Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`, findings #1–#14), Round 2 (`SPEECH-01`–`SPEECH-02`, findings #15–#19), and upstream merge `b1d52ce` are verified clean (`99/99` passing). Round 3 (`INT-01`–`INT-03`) adds Dual-Mode Interview & Cue-Card HUD capabilities without breaking existing teleprompter workflows or adding new runtime dependencies.  
+**Lean Opportunity:** Reuse the existing `Prompter` notch/floating window, `RemoteBridge` authenticated HTTP server, and `WordTracker`/`sherpa-onnx` pipeline for Interview mode instead of duplicating windowing, HTTP, or ASR infrastructure.
 
 ---
 
@@ -27,7 +27,10 @@
 | `src/mirada/aligner.py` | Yes | Pure-Python script tokenizer (`ScriptWord`, `normalize_word()`, `tokenize_script()`), fuzzy edit-similarity, and monotonic sliding-window `ScriptAligner` immune to stray/noise words. |
 | `src/mirada/speech_models.py` | Yes | XDG data-dir model catalog (`MODELS` for `en`/`es` streaming Zipformer models), HTTPS + SHA-256 verified downloader with cancel/progress, and TarSlip-safe atomic extraction. |
 | `src/mirada/speech.py` | Yes | Optional `sherpa_onnx` import (`SPEECH_OK` fallback) and `WordTracker` daemon worker consuming audio chunks from a bounded queue, decoding streaming ASR, and updating `ScriptAligner`. |
-| `src/mirada/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
+| `src/mirada/interview.py` | Yes | Round 3 interview deck model (`InterviewBeat`, `InterviewCard`, `InterviewTab`, `InterviewDeck`), Markdown card/tag/STAR parser, bilingual sample deck, atomic `0600` `interview_deck.json` persistence, remote state serializer, and (in `INT-03`) offline `BeatMatcher`. |
+| `src/mirada/emoji.py` | Partial | Color-emoji probe (`is_colorful()` pure Python; `renders_in_color()` / `ensure_emoji_font()` lazy-import Qt) and bundled CBDT font fallback (`fonts/MiradaEmoji.ttf`). |
+| `src/mirada/macos.py` | Partial | Optional macOS Cocoa window-level helper (`float_above_menu_bar()` via `ctypes` Objective-C runtime; no-op on Linux/offscreen). |
+| `src/mirada/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), dual-mode rendering (scrolling script or isolated interview cue-card with stealth blank/hide), adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
 | `src/mirada/settings.py` | No | `SettingsDialog(QDialog)` covering language, mode, screen picker, camera presets, panel mode, notch dimensions, typography/color/opacity, speed, voice sensitivity + 3 s live noise calibration, mic selector, countdown, hover pause, mirror, and remote port. |
 | `src/mirada/remote.py` | No | `RemoteBridge(QObject)` running stdlib `ThreadingHTTPServer` on a daemon thread, constant-time token auth (`secrets.compare_digest`), `COMMANDS` allowlist, localized mobile HTML UI (`remote_page()`). |
 | `src/mirada/app.py` | No | `MainWindow(QMainWindow)` script editor, toolbar/shortcuts, autosave & remote state timers, `setup_platform()` XWayland fallback, CLI entrypoint (`--start`, `--version`, `--help`). |
@@ -177,10 +180,10 @@
 
 ## Design Constraints
 
-- **Base stack (always required):** Python 3.10+ stdlib, `PySide6-Essentials>=6.6`, `numpy>=1.24`, `sounddevice>=0.4.6`. Base Mirada must run, lint, and pass tests without optional extras installed.
+- **Base stack (always required):** Python 3.10+ stdlib, `PySide6-Essentials>=6.9`, `numpy>=1.24`, `sounddevice>=0.4.6`. Base Mirada must run, lint, and pass tests without optional extras installed.
 - **Optional Speech stack (Round 2 `SPEECH-01`, user-approved 2026-12-01):** `[project.optional-dependencies] speech = ["sherpa-onnx>=1.12"]` (Apache-2.0, prebuilt `manylinux2014_x86_64` wheels for Python 3.10–3.15, zero transitive Python deps outside `sherpa-onnx-core`). Imported lazily/optionally (`SPEECH_OK = False` fallback); language models are downloaded on demand to `$XDG_DATA_HOME/mirada/models/` (never bundled inside the Python package or git repo).
-- Preserve Qt-free purity of `config.py`, `audio.py`, `geometry.py`, `i18n.py`, `aligner.py`, `speech_models.py`, and `speech.py`.
-- Keep existing `~/.config/mirada/config.json` and `~/.config/mirada/guion.md` files fully backward-compatible on upgrade (`voice_mode` defaults to `"volume"` and `speech_lang` defaults to `"auto"`).
+- Preserve Qt-free purity of `config.py`, `audio.py`, `geometry.py`, `i18n.py`, `aligner.py`, `speech_models.py`, `speech.py`, and `interview.py`.
+- Keep existing `~/.config/mirada/config.json` and `~/.config/mirada/guion.md` files fully backward-compatible on upgrade (`app_mode` defaults to `"teleprompter"`, `voice_mode` defaults to `"volume"`, and `speech_lang` defaults to `"auto"`).
 - Implement **one milestone per session**, stopping at each milestone boundary after full verification.
 
 ---
@@ -323,3 +326,86 @@
 - [x] Deduplicate `word_index_for_block` into a single helper in `src/mirada/aligner.py`, remove redundant `seek_word` / double-seek plumbing from `MainWindow._configure_audio_tracking()` and `_on_prompter_voice_toggled()`, and replace direct writes to `prompter._target_offset` / `_last_word_idx` in `open_settings()` with `Prompter`'s `sync_to_offset()` method (#18).
 - [x] Remove unused `WordTracker.last_heard` (`src/mirada/speech.py`) and `SettingsDialog._dl_thread` (`src/mirada/settings.py`) fields and update affected assertions in `tests/test_speech.py` (#19).
 - [x] Add regression tests covering manual jump/scroll + `relayout()` (`move_camera`, `change_font`), wrapped paragraphs with double spaces and emojis, and off-script partial alignment performance/correctness; run full verification (`ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v` [`90 passed`], `PYTHONPATH="src" pytest -v` [`61 passed, 2 skipped`], Qt-free import check, `desktop-file-validate`, `appstreamcli validate --no-net`) and commit on `fix/SPEECH-02-word-tracking-hardening`.
+
+---
+
+## Round 3 — Dual-Mode Interview & Cue-Card HUD (`INT-01`–`INT-03`)
+
+| Priority | ID | Work Package | Findings Covered | Effort | Status | Branch |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **1** | **INT-01** | **Multi-Tab Interview Decks, Isolated Notch Cue-Cards & Tabbed Phone Remote** | — | L | `COMPLETED` | `feat/INT-01-interview-tabs-cards-remote` |
+| **2** | **INT-02** | **STAR Scenario Builder, Competency Tag Matrix, Beat Stepper & Answer Timer** | — | M | `PLANNED` | `feat/INT-02-star-cards-tags-timer` |
+| **3** | **INT-03** | **Offline Voice Beat Tracking for Interview Cards (`sherpa-onnx`)** | — | M | `PLANNED` | `feat/INT-03-offline-voice-beat-tracking` |
+
+### Intent, Goals & Non-Goals
+- **Why:** A linear scrolling teleprompter works for prepared speeches, but during live job interviews speakers need to jump instantly across topic decks (Intro, STAR Stories, Technical, Questions), glance at isolated structured bullet/STAR cue-cards without auto-scroll bleeding into the next answer, switch cards silently from their phone or hotkeys, and optionally have offline speech tracking check off STAR beats as they speak naturally.
+- **Goals (Path 2 — Dual-Mode Evolution):**
+  1. Preserve classic **Teleprompter** mode (`"teleprompter"`, default) with 100% backward compatibility for `config.json`, `guion.md`, hotkeys, remote controls, and volume/word tracking.
+  2. Add **Interview** mode (`"interview"`) backed by multi-tab Markdown decks (`~/.config/mirada/interview_deck.json`, atomic `0600` persistence), isolated notch cue-cards, stealth blank/hide (`H` / remote `hide`), and a tabbed + searchable phone remote (`INT-01`).
+  3. Add structured **STAR Scenario** creation/templates, cross-tab competency tag filtering, `S → T → A → R` beat stepping, and a configurable answer pacing timer (`INT-02`).
+  4. Reuse the existing offline `sherpa-onnx` streaming pipeline (`WordTracker`) for **Voice Beat Tracking** that checks off covered card beats monotonically during natural paraphrased speech without forcing rigid prose scrolling (`INT-03`).
+- **Non-Goals / Anti-Goals:**
+  - No cloud LLM/ASR APIs or external network dependencies during live interviews.
+  - No desktop/loopback audio wiretapping of the interviewer's voice (phone remote + hotkeys + speaker-side local beat tracking remain predictable and zero-setup).
+  - No breaking changes to `guion.md`, existing teleprompter shortcuts, or existing remote commands.
+
+### Specification Details
+
+#### `INT-01` — Multi-Tab Interview Decks, Isolated Notch Cue-Cards & Tabbed Phone Remote
+1. **Configuration (`src/mirada/config.py`):**
+   - Add `"app_mode": "teleprompter"` to `DEFAULTS`, validated against `APP_MODES = ("teleprompter", "interview")` in `sanitize()`.
+   - Add `interview_deck_file() -> Path` returning `config_dir() / "interview_deck.json"`.
+2. **Qt-Free Interview Deck Engine (`src/mirada/interview.py`):**
+   - Dataclasses: `InterviewBeat(label: str, text: str)`, `InterviewCard(title: str, tags: tuple[str, ...], body_lines: tuple[str, ...], beats: tuple[InterviewBeat, ...], line_index: int)`, `InterviewTab(title: str, content: str)`, `InterviewDeck(tabs: list[InterviewTab], active_tab: int = 0, active_card: int = 0)`.
+   - `parse_cards(content: str, lang: str = "es") -> list[InterviewCard]`: splits Markdown text on `#` / `##` headings into isolated cards; extracts optional inline bracket tags (`## Conflict with PM [conflict, leadership]` → clean title + normalized lowercase unique tags); extracts structured beats for `S:`/`T:`/`A:`/`R:` (and full `Situation:`/`Task:`/`Action:`/`Result:` / Spanish `Situación:`/`Tarea:`/`Acción:`/`Resultado:`) or `- ` / `* ` bullets; if content has non-empty body lines before any heading, wraps them in a default card so no notes are ever lost.
+   - `sample_deck(lang: str = "es") -> InterviewDeck`: bilingual 4-tab starter deck (`Intro`, `STAR Stories`, `Tech & Role`, `Questions to Ask`) with realistic tagged STAR examples.
+   - `load_deck(lang: str = "es") -> InterviewDeck` / `save_deck(deck: InterviewDeck) -> None`: atomic `.json.tmp` + `replace()` with `0o600` file permissions (`0o700` dir); graceful fallback to `sample_deck(lang)` on missing/corrupt JSON; `sanitize_deck(raw, lang)` clamps indices and strips invalid entries.
+   - `deck_remote_state(deck: InterviewDeck) -> dict`: produces JSON-safe remote state (`tabs`, `active_tab`, `cards: [{"title", "tags"}]`, `active_card`).
+3. **Dual-Mode Workspace (`src/mirada/app.py`, `src/mirada/settings.py`):**
+   - Toolbar adds a compact mode selector (`QComboBox`: Teleprompter / Interview) placed after existing actions (preserving `self._actions[0]` as `action.start`), synced with `conf["app_mode"]` and `SettingsDialog`.
+   - Central widget becomes a `QStackedWidget`: Page 0 keeps `self.editor` (`QPlainTextEdit` for `guion.md`); Page 1 houses the Interview workspace (`QTabWidget` of per-tab Markdown `QPlainTextEdit` editors + tab bar controls to add, rename, and remove tabs).
+   - Separate dirty flags (`self._dirty` for `guion.md`, `self._deck_dirty` for `interview_deck.json`) ensure idle autosave writes zero bytes and never overwrites user-edited decks when switching UI language.
+   - Open/Save in Interview mode loads/saves JSON deck files (with `.md` import into a new tab on Open), catching `OSError` cleanly with localized warnings.
+4. **Isolated Cue-Card Prompter (`src/mirada/prompter.py`):**
+   - `Prompter(conf, text, voice, tracker=None, *, deck=None, active_tab=0, active_card=0)` keeps full backward compatibility when `deck is None`.
+   - In Interview mode (`deck is not None`):
+     - Renders **only** the active card (`tab` eyebrow + card title + escaped tag pills + card body, styling recognized `S`/`T`/`A`/`R` beat prefixes cleanly with `accent_color`).
+     - Static by default (`offset = 0.0`, no auto-scroll, `FPS_IDLE` when settled); manual wheel scroll and remote `back`/`fwd` clamp cleanly to `[0.0, max_offset()]`.
+     - Zero countdown on live tab/card switches (`select_tab(i)`, `select_card(i)`, `next_tab(step)`, `next_card(step)`), clamping indices safely and updating `deck.active_tab` / `deck.active_card`.
+     - Stealth blank/hide (`toggle_blank()`, hotkey `H`, remote `hide`): sets `self.blanked = not self.blanked` and paints fully transparent without calling `hide()` or disrupting window geometry/focus.
+     - Interview hotkeys: `[` / `]` and `Tab` / `Shift+Tab` (via `focusNextPrevChild`) switch tabs; `PgUp` / `PgDn` switch cards; `1`–`9` jump to card `N` in the active tab; `H` toggles blank/hide; `←`/`→`, `N`, `+`/`-`, `M`, `Esc` unchanged.
+     - Context menu exposes Tab switching, Card switching, and Blank/Show toggle.
+     - Emits `deck_position_changed(int, int)` so `MainWindow` keeps active tab/card synced with remote state and persists position on close.
+5. **Tabbed & Searchable Phone Remote (`src/mirada/remote.py`, `src/mirada/i18n.py`):**
+   - Extend `COMMANDS` allowlist with `"tab"`, `"card"`, `"prev_tab"`, `"next_tab"`, `"hide"`.
+   - Extend `RemoteBridge.state` with `app_mode`, `hidden`, `tabs`, `active_tab`, `cards`, `active_card` (preserving `open`, `paused`, `speed`, `sections`).
+   - Remote web UI dynamically switches between classic teleprompter controls (`app_mode == "teleprompter"`) and Interview Cockpit (`app_mode == "interview"`): Hide/Show toggle, horizontal tab pills, client-side instant card/tag search box, card list with tag badges and active highlight, prev/next card, and scroll up/down — using DOM `textContent` strictly (never unescaped `innerHTML`).
+   - Full ES/EN translations in `src/mirada/i18n.py` with placeholder parity.
+
+#### `INT-02` — STAR Scenario Builder, Competency Tag Matrix, Beat Stepper & Answer Timer (Planned)
+- Structured STAR story dialog/template insertion in Interview workspace and cross-tab competency tag index.
+- Card display modes (`full` vs `stepper` focusing one `S / T / A / R` beat at a time) + configurable answer pacing timer (`interview_target_sec`, `30..600 s`, default `120 s`, color shift at 75% / 100%).
+- Phone remote upgrades: tappable cross-tab competency tag chips (`card_jump` across tabs), `beat_next` / `beat_prev`, and `timer_reset` commands.
+
+#### `INT-03` — Offline Voice Beat Tracking for Interview Cards (Planned)
+- Qt-free `BeatMatcher` extracting normalized anchor terms per beat of the active card and advancing covered beats monotonically on paraphrased speech partials from `WordTracker`.
+- Reuse cached `sherpa-onnx` `OnlineRecognizer` across live tab/card switches (stream reset only, zero model reload latency), with beat check-off indicators in the notch HUD and remote UI and graceful fallback to manual stepping when speech engine/model is unavailable.
+
+### INT-01 Checklist
+- [x] Add `app_mode` (`teleprompter` | `interview`) and `interview_deck_file()` to `src/mirada/config.py`, with unit tests (`tests/test_config.py`).
+- [x] Implement Qt-free `src/mirada/interview.py` (dataclasses, Markdown card/tag/STAR parser, bilingual sample deck, atomic `0600` JSON persistence, remote state serializer) with comprehensive unit tests (`tests/test_interview.py`).
+- [x] Wire dual-mode `QStackedWidget` workspace (Teleprompter editor + multi-tab Interview deck editor with add/rename/delete tab, atomic dirty autosave, JSON/MD open/save, mode switcher in toolbar and `SettingsDialog`) in `src/mirada/app.py` and `src/mirada/settings.py`.
+- [x] Implement isolated cue-card mode, static display, tab/card switching without countdown, stealth blank/hide (`H`), and hotkeys/context menu in `src/mirada/prompter.py`.
+- [x] Upgrade `src/mirada/remote.py` (`COMMANDS` allowlist, dual-mode HTML/JS cockpit with tab pills, instant search, card selection, and hide/show toggle) and add full bilingual `es`/`en` translations in `src/mirada/i18n.py`.
+- [x] Add unit, remote, and offscreen GUI smoke tests (`tests/test_interview.py`, `tests/test_remote.py`, `tests/test_gui_smoke.py`), verify `ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v` (`109 passed`), `PYTHONPATH="src" pytest -v` (`70 passed, 3 skipped`), Qt-free 8/8 import check, `desktop-file-validate`, `appstreamcli validate --no-net`, and `node --check` on generated remote JS, update docs/specs, and commit on `feat/INT-01-interview-tabs-cards-remote`.
+
+### INT-02 Checklist
+- [ ] Add `interview_view` (`card` | `stepper`) and `interview_target_sec` (`30..600`, default `120`) to `src/mirada/config.py` and `SettingsDialog`.
+- [ ] Add STAR story template/builder UI and cross-tab competency tag helpers in `src/mirada/interview.py` and `src/mirada/app.py`.
+- [ ] Add beat-stepper focus rendering and answer pacing timer (75%/100% visual cues, auto-reset on card switch) in `src/mirada/prompter.py`.
+- [ ] Add cross-tab tag filter chips, beat step (`beat_next`/`beat_prev`), and `timer_reset` to `src/mirada/remote.py` and `src/mirada/i18n.py`, with full tests.
+
+### INT-03 Checklist
+- [ ] Implement Qt-free `BeatMatcher` in `src/mirada/interview.py` (beat anchor extraction + monotonic fuzzy beat check-off tolerant of paraphrasing/off-script speech) with unit tests.
+- [ ] Integrate `WordTracker` beat-tracking lifecycle for Interview mode (instant stream reset on card switch reusing cached recognizer, graceful fallback to manual mode) in `src/mirada/speech.py`, `src/mirada/app.py`, and `src/mirada/prompter.py`.
+- [ ] Surface live beat check-off state in the notch HUD and remote UI with full unit and offscreen GUI smoke tests.

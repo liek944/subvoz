@@ -25,8 +25,13 @@ def script_file() -> Path:
     return config_dir() / "guion.md"
 
 
+def interview_deck_file() -> Path:
+    return config_dir() / "interview_deck.json"
+
+
 DEFAULTS: dict = {
     "language": "es",           # es | en
+    "app_mode": "teleprompter", # teleprompter | interview
     "mode": "notch",            # notch | floating
     "notch_width_pct": 32,      # % del ancho de la pantalla
     "notch_height": 150,
@@ -65,6 +70,7 @@ RANGES: dict[str, tuple[int, int]] = {
     "remote_port": (1024, 65535),
 }
 
+APP_MODES = ("teleprompter", "interview")
 MODES = ("notch", "floating")
 PANEL_MODES = ("below", "over")
 VOICE_MODES = ("volume", "words")
@@ -107,6 +113,8 @@ def sanitize(raw: object) -> dict:
                 conf[key] = [int(x) for x in val]
     if conf["language"] not in LANGUAGES:
         conf["language"] = DEFAULTS["language"]
+    if conf["app_mode"] not in APP_MODES:
+        conf["app_mode"] = DEFAULTS["app_mode"]
     if conf["mode"] not in MODES:
         conf["mode"] = DEFAULTS["mode"]
     if conf["panel_mode"] not in PANEL_MODES:
