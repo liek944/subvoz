@@ -1,8 +1,8 @@
 # Subvoz — Architecture, Audit & Hardening Specification
-**Updated:** 2027-01-01 (Round 1, Round 2, Round 3 & `REBRAND-01` Completed; Round 4 Audit & Hardening Planned; `v0.1.0`)  
-**Baseline Verified:** 141/141 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/subvoz/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `89 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` + DOM diffing test on ES/EN remote `<script>` passing  
+**Updated:** 2027-01-01 (Rounds 1–4 & `REBRAND-01` Completed; `v0.1.0`)  
+**Baseline Verified:** 144/144 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/subvoz/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `90 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `bash -n uninstall.sh` passing, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` + DOM diffing test on ES/EN remote `<script>` passing  
 **Prior Releases / Cycles:** Evolved from Mirada (`v0.1.0`–`v0.5.0`, MIT); Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`); Round 2 (`SPEECH-01` `4c7e584`, `SPEECH-02`); upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); Round 3 (`INT-01` `bd383cc`, `INT-02` `4e10ff7`, `INT-03` `bcea55c`); `REBRAND-01` (`8708447`, Subvoz `v0.1.0`); `162293e` (Subvoz dual-mode media refresh)  
-**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05`–`HARDEN-07` COMPLETED; `HARDEN-08` PLANNED, `3/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
+**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05`–`HARDEN-08` COMPLETED, `4/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
 
 ---
 
@@ -30,10 +30,12 @@
 | `src/subvoz/interview.py` | Yes | Round 3 interview deck model (`InterviewBeat`, `InterviewCard`, `InterviewTab`, `InterviewDeck`, `TagMatch`), Markdown card/tag/STAR parser (`parse_beat_line`), STAR template formatter (`format_star_card`), cross-tab tag index (`deck_tag_index`, `all_deck_cards`, `deck_card_at`), timer helpers (`format_duration`, `timer_zone`), bilingual sample deck, atomic `0600` `interview_deck.json` persistence, remote state serializer, and offline `beat_anchors` / `BeatMatcher`. |
 | `src/subvoz/emoji.py` | Partial | Color-emoji probe (`is_colorful()` pure Python; `renders_in_color()` / `ensure_emoji_font()` lazy-import Qt) and bundled CBDT font fallback (`fonts/SubvozEmoji.ttf`, OFL-1.1). |
 | `src/subvoz/macos.py` | Partial | Optional macOS Cocoa window-level helper (`float_above_menu_bar()` via `ctypes` Objective-C runtime; no-op on Linux/offscreen). |
-| `src/subvoz/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), dual-mode rendering (scrolling script or isolated interview cue-card with stealth blank/hide), adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
-| `src/subvoz/settings.py` | No | `SettingsDialog(QDialog)` covering language, mode, screen picker, camera presets, panel mode, notch dimensions, typography/color/opacity, speed, voice sensitivity + 3 s live noise calibration, mic selector, countdown, hover pause, mirror, and remote port. |
+| `src/subvoz/interview_ui.py` | No | Qt Interview workspace widget (`InterviewWorkspace(QWidget)` + `StarCardDialog(QDialog)`) managing multi-tab deck editors, STAR story insertion, competency tag filter/jump bar, and validated `.json`/`.md` open/save. |
+| `src/subvoz/interview_hud.py` | No | Qt Interview HUD controller/renderer (`InterviewHud`) isolating cached card/beat state, stepper/card HTML generation, beat-tracking sync, pacing bar/status painting, and Interview key/remote/context-menu handling for `Prompter`. |
+| `src/subvoz/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), delegating Interview HUD state/rendering to `InterviewHud`, adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
+| `src/subvoz/settings.py` | No | `SettingsDialog(QDialog)` covering language, mode, screen picker, camera presets, panel mode, notch dimensions, typography/color/opacity, speed, voice sensitivity + 3 s live noise calibration, mic selector (preserving disconnected saved mics), countdown, hover pause, mirror, and remote port. |
 | `src/subvoz/remote.py` | No | `RemoteBridge(QObject)` running stdlib `ThreadingHTTPServer` on a daemon thread, constant-time token auth (`secrets.compare_digest`), `COMMANDS` allowlist, localized mobile HTML UI (`remote_page()`). |
-| `src/subvoz/app.py` | No | `MainWindow(QMainWindow)` dual-mode script & interview workspace, toolbar/shortcuts, autosave & remote state timers, `setup_platform()` XWayland fallback (`SUBVOZ_WAYLAND=1`), crash logging (`~/.local/state/subvoz/crash.log`), CLI entrypoint (`subvoz --start`, `--version`, `--help`). |
+| `src/subvoz/app.py` | No | `MainWindow(QMainWindow)` dual-mode script editor & `InterviewWorkspace` host, toolbar/shortcuts, autosave & remote state timers, `setup_platform()` XWayland fallback (`SUBVOZ_WAYLAND=1`), crash logging (`~/.local/state/subvoz/crash.log`), CLI entrypoint (`subvoz --start`, `--version`, `--help`). |
 | `data/` & `packaging/` | N/A | Desktop entry (`data/subvoz.desktop`), AppStream metadata (`data/io.github.liek944.subvoz.metainfo.xml`), `.deb` and AppImage build/test scripts (`packaging/`), and GitHub Actions (`ci.yml`, `release.yml`). |
 
 ---
@@ -202,7 +204,7 @@
     - **Fix:** Add a unit test for `setup_platform()` (Wayland default, `SUBVOZ_WAYLAND=1`, preset `QT_QPA_PLATFORM`, non-Wayland) and add symlinked legacy dir/file cases to `tests/test_config.py` and `tests/test_speech_models.py`.
     - **If we skip it:** Regressions in Wayland window pinning or migration symlink safety pass the test suite silently.
 
-30. **`Prompter` and `MainWindow` mix Teleprompter and Interview state in 1,000+ line classes** (`src/subvoz/prompter.py:L61-1177`, `src/subvoz/app.py:L116-1022`)
+30. **[Resolved in `HARDEN-08`] `Prompter` and `MainWindow` mix Teleprompter and Interview state in 1,000+ line classes** (`src/subvoz/prompter.py:L61-1177`, `src/subvoz/app.py:L116-1022`)
     - **What this is:** The two primary UI classes (`Prompter` at 1,122 lines; `MainWindow` at 905 lines), branching on `interview_mode` across rendering, hotkeys, remote handling, file I/O, audio tracking, and settings.
     - **Problem:** Interleaving both modes inside shared methods directly caused Findings `#20`, `#21`, and `#25` (Teleprompter `sync_to_offset()` running on Interview wheel events, and Interview file open/save diverging from `save_deck()`).
     - **Fix:** Extract the Interview workspace widget (tabs, `StarCardDialog`, tag matrix bar, deck open/save) from `MainWindow` and isolate Interview HUD state/HTML building into a dedicated helper used by `Prompter`, preserving all public signatures and attributes.
@@ -242,7 +244,7 @@
     - **Fix:** Remove both dead fields and their assignments (along with the 3 `last_heard` assertions in `tests/test_speech.py`).
     - **If we skip it:** Minor unused state stays around to read and maintain.
 
-33. **`uninstall.sh` deletes downloaded offline speech models without `--purge`** (`uninstall.sh:L5`, `src/subvoz/speech_models.py:L95-97`)
+33. **[Resolved in `HARDEN-08`] `uninstall.sh` deletes downloaded offline speech models without `--purge`** (`uninstall.sh:L5`, `src/subvoz/speech_models.py:L95-97`)
     - **What this is:** User-space uninstaller script for `~/.local` installs.
     - **Problem:** `rm -rf "$DATA/subvoz"` deletes both `venv/` and 55–174 MB of downloaded offline speech models in `~/.local/share/subvoz/models/` even without `--purge`, while `--purge` leaves `~/.local/state/subvoz/crash.log` behind.
     - **Fix:** Remove only `"$DATA/subvoz/venv"` (plus `rmdir "$DATA/subvoz"` if empty) by default, and delete `"$DATA/subvoz/models"` and `"${XDG_STATE_HOME:-$HOME/.local/state}/subvoz"` only under `--purge`.
@@ -260,7 +262,7 @@
     - **Fix:** Strip `[` and `]` inside `normalize_tags()` (`str(part).strip(" \t[]").lower()`).
     - **If we skip it:** STAR stories entered with bracketed tags silently disappear from competency tag filtering.
 
-36. **`SettingsDialog.device` drops an unplugged saved microphone when saving unrelated settings** (`src/subvoz/settings.py:L211-217`)
+36. **[Resolved in `HARDEN-08`] `SettingsDialog.device` drops an unplugged saved microphone when saving unrelated settings** (`src/subvoz/settings.py:L211-217`)
     - **What this is:** Microphone dropdown in `SettingsDialog`.
     - **Problem:** Unlike `screen_box` (`settings.py:L97-102`), `device` falls back to `""` (System default) when the saved `input_device` is absent, erasing the user's saved microphone whenever they tweak another setting while it is unplugged.
     - **Fix:** Mirror `screen_box`: if `conf["input_device"]` is non-empty and `findData()` returns `-1`, append a `(disconnected)` placeholder item preserving that value.
@@ -540,7 +542,7 @@
 | **1** | **HARDEN-05** | **Interview Voice Tracking, Navigation & STAR Tag Fixes** | #20, #22, #23, #35 | M | `COMPLETED` | `fix/HARDEN-05-interview-tracking-nav` |
 | **2** | **HARDEN-06** | **Deck Open Validation, Atomic Private Writes & Guard Tests** | #21, #24, #25, #29, #31 | M | `COMPLETED` | `fix/HARDEN-06-persistence-safety-tests` |
 | **3** | **HARDEN-07** | **Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup** | #26, #27, #28, #32, #34 | M | `COMPLETED` | `fix/HARDEN-07-caching-remote-cleanup` |
-| **4** | **HARDEN-08** | **Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish** | #30, #33, #36 | M | `PLANNED` | `chore/HARDEN-08-modular-ui-and-polish` |
+| **4** | **HARDEN-08** | **Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish** | #30, #33, #36 | M | `COMPLETED` | `chore/HARDEN-08-modular-ui-and-polish` |
 
 ### HARDEN-05: Interview Voice Tracking, Navigation & STAR Tag Fixes
 - [x] Guard `Prompter.wheelEvent()` (`src/subvoz/prompter.py`) when `self.interview_mode` is true so mouse scrolling updates `self._target_offset = self.offset` without calling `sync_to_offset()` / `tracker.seek(-1)` (#20).
@@ -564,7 +566,7 @@
 - [x] Clamp `Prompter.jump_section()` offset to `self.max_offset()` (#34) and add regression tests; verify all gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `141 passed`, `PYTHONPATH="src" pytest -v` `89 passed, 3 skipped`, Qt-free 8/8, `node --check`, `desktop-file-validate`, `appstreamcli validate --no-net`).
 
 ### HARDEN-08: Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish
-- [ ] Extract the Interview workspace widget (tabs, `StarCardDialog`, competency tag filter/jump bar, deck open/save) from `MainWindow` (`src/subvoz/app.py`) and isolate Interview HUD state/HTML rendering from `Prompter` (`src/subvoz/prompter.py`) into focused Qt helper modules while keeping all public attributes and signatures intact (`MainWindow.editor`, `_actions[0]`, `Prompter(conf, text, voice, tracker=None, ...)`) (#30).
-- [ ] Preserve disconnected saved `input_device` values in `SettingsDialog.device` (`src/subvoz/settings.py`) with a localized disconnected label matching `screen_box` (#36).
-- [ ] Update `uninstall.sh` to delete only `"$DATA/subvoz/venv"` (and `rmdir "$DATA/subvoz"` if empty) by default while preserving `~/.local/share/subvoz/models/`, removing `models/` and `~/.local/state/subvoz` only under `--purge` (#33).
-- [ ] Add regression tests for disconnected mic preservation and verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 8/8, `bash -n uninstall.sh`, `desktop-file-validate`, `appstreamcli validate --no-net`).
+- [x] Extracted `InterviewWorkspace` + `StarCardDialog` into `src/subvoz/interview_ui.py` (re-exported from `src/subvoz/app.py`) and isolated Interview HUD state, HTML building, painting, beat tracking, and controls into `InterviewHud` (`src/subvoz/interview_hud.py`), reducing `app.py` (1,091 → 705 lines) and `prompter.py` (1,203 → 907 lines) while keeping all public attributes and signatures intact (`MainWindow.editor`, `_actions[0]`, `Prompter(conf, text, voice, tracker=None, ...)`) (#30).
+- [x] Preserved disconnected saved `input_device` values in `SettingsDialog.device` (`src/subvoz/settings.py`) with bilingual `settings.mic_disconnected` labels (`src/subvoz/i18n.py`) matching `screen_box` (#36).
+- [x] Updated `uninstall.sh` to remove only `"$DATA/subvoz/venv"` (plus `rmdir "$DATA/subvoz"` when empty) by default while preserving `~/.local/share/subvoz/models/`, deleting `models/`, `config/subvoz`, and `~/.local/state/subvoz` only under `--purge` (#33).
+- [x] Added regression tests covering disconnected mic preservation, modular `InterviewWorkspace`/`InterviewHud` separation, and `uninstall.sh` default vs `--purge` behavior (`tests/test_gui_smoke.py`, `tests/test_config.py`); verified all gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `144 passed`, `PYTHONPATH="src" pytest -v` `90 passed, 3 skipped`, Qt-free 8/8, `bash -n uninstall.sh`, `desktop-file-validate`, `appstreamcli validate --no-net`).

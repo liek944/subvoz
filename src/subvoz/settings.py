@@ -213,6 +213,12 @@ class SettingsDialog(QDialog):
         for i, name in input_devices():
             self.device.addItem(f"{i}: {name}", str(i))
         idx = self.device.findData(conf["input_device"])
+        if idx < 0 and conf["input_device"]:
+            self.device.addItem(
+                self._t("settings.mic_disconnected", name=conf["input_device"]),
+                conf["input_device"],
+            )
+            idx = self.device.count() - 1
         self.device.setCurrentIndex(max(0, idx))
         f.addRow(self._t("settings.mic"), self.device)
 

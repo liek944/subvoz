@@ -25,16 +25,8 @@ from .audio import VoiceMeter
 from .config import APP, DEFAULTS, is_hex_color, parse_sections
 from .geometry import fit_floating, notch_rect
 from .i18n import tr
-from .interview import (
-    BeatMatcher,
-    InterviewBeat,
-    InterviewCard,
-    InterviewDeck,
-    deck_card_at,
-    format_duration,
-    parse_beat_line,
-    timer_zone,
-)
+from .interview import InterviewBeat, InterviewDeck
+from .interview_hud import InterviewHud
 from .macos import float_above_menu_bar
 from .speech import WordTracker
 
@@ -81,22 +73,11 @@ class Prompter(QWidget):
         self.voice = voice
         self.tracker = tracker
         self.text = text
-        self.deck: InterviewDeck | None = deck
-        self.interview_mode = deck is not None
         self.blanked = False
-        self.active_beat = 0
-        self.completed_beat = -1
-        self._timer_start = time.monotonic()
-        self._displayed_pos: tuple[int, int] | None = None
-        self._cached_cards: tuple[InterviewCard, ...] = ()
-        self._cached_card: InterviewCard | None = None
-        self._cached_beats: tuple[InterviewBeat, ...] = ()
-        if self.deck is not None:
-            self.deck.active_tab = int(active_tab)
-            self.deck.active_card = int(active_card)
-            self._refresh_interview_cache()
-        self._tracked_beats: tuple[InterviewBeat, ...] | None = (
-            self._cached_beats if self.interview_mode else None
+        self._interview: InterviewHud | None = (
+            InterviewHud(conf, deck, active_tab=active_tab, active_card=active_card)
+            if deck is not None
+            else None
         )
         self.sections = [] if self.interview_mode else parse_sections(text, conf.get("language", "es"))
         self.offset = 0.0
@@ -148,6 +129,41 @@ class Prompter(QWidget):
             self._app_connected = True
         for s in QGuiApplication.screens():
             self._watch(s)
+
+    @property
+    def interview_mode(self) -> bool:
+        return self._interview is not None
+
+    @property
+    def deck(self) -> InterviewDeck | None:
+        return self._interview.deck if self._interview is not None else None
+
+    @property
+    def active_beat(self) -> int:
+        return self._interview.active_beat if self._interview is not None else 0
+
+    @active_beat.setter
+    def active_beat(self, value: int) -> None:
+        if self._interview is not None:
+            self._interview.active_beat = value
+
+    @property
+    def completed_beat(self) -> int:
+        return self._interview.completed_beat if self._interview is not None else -1
+
+    @completed_beat.setter
+    def completed_beat(self, value: int) -> None:
+        if self._interview is not None:
+            self._interview.completed_beat = value
+
+    @property
+    def _timer_start(self) -> float:
+        return self._interview.timer_start if self._interview is not None else 0.0
+
+    @_timer_start.setter
+    def _timer_start(self, value: float) -> None:
+        if self._interview is not None:
+            self._interview.timer_start = value
 
     def _watch(self, s):
         if s is None or s in self._watched_screens:
@@ -204,113 +220,6 @@ class Prompter(QWidget):
             self.apply_mode()
 
     # ---------- documento ----------
-    def _refresh_interview_cache(self) -> None:
-        if not self.interview_mode or self.deck is None or not self.deck.tabs:
-            self._cached_cards = ()
-            self._cached_card = None
-            self._cached_beats = ()
-            if self.deck is not None:
-                self.deck.active_tab = 0
-                self.deck.active_card = 0
-            return
-        lang = self.conf.get("language", "es")
-        self.deck.active_tab = max(0, min(len(self.deck.tabs) - 1, int(self.deck.active_tab)))
-        cards = self.deck.tabs[self.deck.active_tab].parsed_cards(lang)
-        self.deck.active_card = max(0, min(len(cards) - 1, int(self.deck.active_card))) if cards else 0
-        self._cached_cards = cards
-        self._cached_card = cards[self.deck.active_card] if cards else None
-        self._cached_beats = self._cached_card.beats if self._cached_card is not None else ()
-
-    def _build_interview_html(self, accent: str, text_color: str) -> str:
-        assert self.deck is not None
-        fs = int(self.conf["font_size"])
-        card = self._cached_card
-        if card is None:
-            empty = html.escape(self._t("interview.empty_card"))
-            return f'<p style="color:#9a9aa6;font-size:{max(10, int(fs * 0.72))}pt">{empty}</p>'
-        parts = [
-            f'<p style="color:{accent};font-weight:700;font-size:{max(10, int(fs * 0.85))}pt;'
-            f'margin-top:2px;margin-bottom:4px">{html.escape(card.title)}</p>'
-        ]
-        if self.interview_view() == "stepper" and card.beats:
-            self.clamp_beat()
-            crumbs = []
-            for idx, b in enumerate(card.beats):
-                tok = html.escape(b.label or str(idx + 1))
-                done = idx <= self.completed_beat
-                if idx == self.active_beat and done:
-                    crumbs.append(f'<span style="color:#5fd38d;font-weight:700">[✓ {tok}]</span>')
-                elif idx == self.active_beat:
-                    crumbs.append(f'<span style="color:{accent};font-weight:700">[{tok}]</span>')
-                elif done:
-                    crumbs.append(f'<span style="color:#5fd38d">✓ {tok}</span>')
-                elif idx < self.active_beat:
-                    crumbs.append(f'<span style="color:#6e6e7a">{tok}</span>')
-                else:
-                    crumbs.append(f'<span style="color:#a8a8b8">{tok}</span>')
-            parts.append(
-                f'<p style="font-size:{max(9, int(fs * 0.54))}pt;'
-                f'margin-top:0;margin-bottom:8px">{" · ".join(crumbs)}</p>'
-            )
-            beat = card.beats[self.active_beat]
-            check = (
-                '<span style="color:#5fd38d;font-weight:700">✓</span> '
-                if self.active_beat <= self.completed_beat
-                else ""
-            )
-            if beat.label:
-                parts.append(
-                    f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
-                    f'{check}<span style="color:{accent};font-weight:700">{html.escape(beat.label)}:</span> '
-                    f'{html.escape(beat.text)}</p>'
-                )
-            else:
-                parts.append(
-                    f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
-                    f'{check}{html.escape(beat.text)}</p>'
-                )
-            return "".join(parts)
-        if card.tags:
-            tags_txt = "  ".join(f"[{html.escape(tag)}]" for tag in card.tags)
-            parts.append(
-                f'<p style="color:#a8a8b8;font-size:{max(9, int(fs * 0.52))}pt;'
-                f'margin-top:0;margin-bottom:8px">{tags_txt}</p>'
-            )
-        beat_idx = 0
-        for line in card.body_lines:
-            s = line.strip()
-            if not s:
-                parts.append('<p style="margin:0">&nbsp;</p>')
-                continue
-            beat = parse_beat_line(s)
-            if beat is not None:
-                done = beat_idx <= self.completed_beat
-                beat_idx += 1
-                if done:
-                    if beat.label:
-                        parts.append(
-                            f'<p style="color:#8e8e9c;margin-top:2px;margin-bottom:6px">'
-                            f'<span style="color:#5fd38d;font-weight:700">✓ {html.escape(beat.label)}:</span> '
-                            f'{html.escape(beat.text)}</p>'
-                        )
-                    else:
-                        parts.append(
-                            f'<p style="color:#8e8e9c;margin-top:2px;margin-bottom:6px">'
-                            f'<span style="color:#5fd38d;font-weight:700">✓</span> '
-                            f'{html.escape(beat.text)}</p>'
-                        )
-                elif beat.label:
-                    parts.append(
-                        f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">'
-                        f'<span style="color:{accent};font-weight:700">{html.escape(beat.label)}:</span> '
-                        f'{html.escape(beat.text)}</p>'
-                    )
-                else:
-                    parts.append(f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">{html.escape(s)}</p>')
-            else:
-                parts.append(f'<p style="color:{text_color};margin-top:2px;margin-bottom:6px">{html.escape(s)}</p>')
-        return "".join(parts)
-
     def build_doc(self):
         c = self.conf
         f = QFont()
@@ -322,15 +231,10 @@ class Prompter(QWidget):
         self.doc.setDefaultTextOption(opt)
         accent = html.escape(c["accent_color"] if is_hex_color(c["accent_color"]) else DEFAULTS["accent_color"])
         text_color = html.escape(c["text_color"] if is_hex_color(c["text_color"]) else DEFAULTS["text_color"])
-        if self.interview_mode:
+        if self._interview is not None:
             self.words = []
             self.sections = []
-            self._refresh_interview_cache()
-            self.clamp_beat()
-            if self.deck is not None:
-                self._displayed_pos = (self.deck.active_tab, self.deck.active_card)
-            self._sync_interview_tracker(reset_aligner=False)
-            self.doc.setHtml(self._build_interview_html(accent, text_color))
+            self.doc.setHtml(self._interview.prepare_doc(accent, text_color, self.tracker))
             self.relayout()
             return
         parts = []
@@ -466,7 +370,7 @@ class Prompter(QWidget):
         return self.text_rect().height() * 0.22
 
     def using_word_tracking(self) -> bool:
-        if self.interview_mode:
+        if self._interview is not None:
             return False
         return (
             bool(self.conf.get("voice"))
@@ -477,27 +381,7 @@ class Prompter(QWidget):
         )
 
     def using_beat_tracking(self) -> bool:
-        return (
-            self.interview_mode
-            and bool(self.conf.get("voice"))
-            and self.conf.get("voice_mode") == "words"
-            and self.voice.stream is not None
-            and self.tracker is not None
-            and self.tracker.active
-        )
-
-    def _sync_interview_tracker(self, *, reset_aligner: bool = False) -> None:
-        if not self.interview_mode:
-            return
-        beats = self.current_card_beats()
-        if not reset_aligner and beats == self._tracked_beats:
-            return
-        self._tracked_beats = beats
-        if self.tracker is not None and self.tracker.active:
-            matcher = BeatMatcher(beats)
-            if not reset_aligner and self.completed_beat >= 0:
-                matcher.seek(self.completed_beat)
-            self.tracker.set_aligner(matcher)
+        return self._interview is not None and self._interview.using_beat_tracking(self.voice, self.tracker)
 
     def target_offset_for_word(self, word_index: int) -> float:
         if not self.word_y or word_index < 0:
@@ -522,75 +406,58 @@ class Prompter(QWidget):
     def restart(self):
         self.offset = 0.0
         self.paused = False
-        if self.interview_mode:
+        if self._interview is not None:
             self.countdown_end = 0.0
             self._target_offset = 0.0
             self._following_word = False
-            self.active_beat = 0
-            self.completed_beat = -1
-            self._timer_start = time.monotonic()
-            self._sync_interview_tracker(reset_aligner=True)
+            self._interview.restart(self.tracker)
             self.build_doc()
             self.wake()
             return
         self.countdown_end = time.monotonic() + int(self.conf["countdown"])
         self.sync_to_offset(-1)
 
+    # ---------- puente de entrevista ----------
     def interview_view(self) -> str:
+        if self._interview is not None:
+            return self._interview.view()
         return "stepper" if self.conf.get("interview_view") == "stepper" else "card"
 
     def current_card_beats(self) -> tuple[InterviewBeat, ...]:
-        if not self.interview_mode or self.deck is None:
-            return ()
-        return self._cached_beats
+        return self._interview.cached_beats if self._interview is not None else ()
 
     def clamp_beat(self) -> None:
-        beats = self.current_card_beats()
-        if beats:
-            self.active_beat = max(0, min(len(beats) - 1, int(self.active_beat)))
-            self.completed_beat = max(-1, min(len(beats) - 1, int(self.completed_beat)))
-        else:
-            self.active_beat = 0
-            self.completed_beat = -1
+        if self._interview is not None:
+            self._interview.clamp_beat()
 
     def answer_target_sec(self) -> int:
+        if self._interview is not None:
+            return self._interview.target_sec()
         return max(30, min(600, int(self.conf.get("interview_target_sec", 120))))
 
     def answer_elapsed(self, now: float | None = None) -> float:
-        cur = time.monotonic() if now is None else now
-        return max(0.0, cur - self._timer_start)
+        return self._interview.elapsed(now) if self._interview is not None else 0.0
 
     def answer_timer_zone(self, elapsed: float | None = None) -> str:
-        val = self.answer_elapsed() if elapsed is None else elapsed
-        return timer_zone(val, self.answer_target_sec())
+        return self._interview.answer_timer_zone(elapsed) if self._interview is not None else "ok"
 
     def reset_answer_timer(self) -> None:
-        self._timer_start = time.monotonic()
-        self.wake()
+        if self._interview is not None:
+            self._interview.reset_timer()
+            self.wake()
 
     def toggle_interview_view(self) -> None:
-        if not self.interview_mode:
+        if self._interview is None:
             return
-        self.conf["interview_view"] = "card" if self.interview_view() == "stepper" else "stepper"
-        self.clamp_beat()
+        self._interview.toggle_view()
         self.offset = 0.0
         self._target_offset = 0.0
         self.build_doc()
         self.wake()
 
     def step_beat(self, step: int) -> None:
-        if not self.interview_mode:
+        if self._interview is None or not self._interview.step_beat(step, self.tracker):
             return
-        beats = self.current_card_beats()
-        if not beats:
-            return
-        old_beat = self.active_beat
-        new_beat = max(0, min(len(beats) - 1, self.active_beat + int(step)))
-        self.active_beat = new_beat
-        if new_beat != old_beat or step < 0:
-            self.completed_beat = new_beat - 1
-            if self.tracker is not None and self.tracker.active:
-                self.tracker.seek(self.completed_beat)
         self.offset = 0.0
         self._target_offset = 0.0
         self.build_doc()
@@ -609,86 +476,66 @@ class Prompter(QWidget):
         active_card: int | None = None,
         reset_timer: bool = True,
     ):
-        self.deck = deck
-        self.interview_mode = True
-        if active_tab is not None:
-            self.deck.active_tab = int(active_tab)
-        if active_card is not None:
-            self.deck.active_card = int(active_card)
-        self._refresh_interview_cache()
+        if self._interview is None:
+            self._interview = InterviewHud(
+                self.conf,
+                deck,
+                active_tab=deck.active_tab if active_tab is None else active_tab,
+                active_card=deck.active_card if active_card is None else active_card,
+            )
+            if reset_timer:
+                self._interview.sync_tracker(self.tracker, reset_aligner=True)
+            else:
+                self._interview.clamp_beat()
+        else:
+            self._interview.set_deck(
+                deck,
+                active_tab=active_tab,
+                active_card=active_card,
+                reset_timer=reset_timer,
+                tracker=self.tracker,
+            )
         self.offset = 0.0
         self._target_offset = 0.0
         self.countdown_end = 0.0
-        if reset_timer:
-            self.active_beat = 0
-            self.completed_beat = -1
-            self._timer_start = time.monotonic()
-            self._sync_interview_tracker(reset_aligner=True)
-        else:
-            self.clamp_beat()
         self.build_doc()
+        self.wake()
+
+    def _finish_interview_switch(self, changed: bool) -> None:
+        if not changed or self._interview is None:
+            return
+        self.offset = 0.0
+        self._target_offset = 0.0
+        self.countdown_end = 0.0
+        self.build_doc()
+        self.deck_position_changed.emit(self._interview.deck.active_tab, self._interview.deck.active_card)
         self.wake()
 
     def select_tab_card(self, tab_idx: int, card_idx: int):
-        if self.deck is None or not self.deck.tabs:
-            return
-        lang = self.conf.get("language", "es")
-        clamped_tab = max(0, min(len(self.deck.tabs) - 1, int(tab_idx)))
-        cards = self.deck.tabs[clamped_tab].parsed_cards(lang)
-        clamped_card = max(0, min(len(cards) - 1, int(card_idx))) if cards else 0
-        self.deck.active_tab = clamped_tab
-        self.deck.active_card = clamped_card
-        if self._displayed_pos == (clamped_tab, clamped_card):
-            return
-        self._cached_cards = cards
-        self._cached_card = cards[clamped_card] if cards else None
-        self._cached_beats = self._cached_card.beats if self._cached_card is not None else ()
-        self.offset = 0.0
-        self._target_offset = 0.0
-        self.countdown_end = 0.0
-        self.active_beat = 0
-        self.completed_beat = -1
-        self._timer_start = time.monotonic()
-        self._sync_interview_tracker(reset_aligner=True)
-        self.build_doc()
-        self.deck_position_changed.emit(self.deck.active_tab, self.deck.active_card)
-        self.wake()
+        if self._interview is not None:
+            self._finish_interview_switch(self._interview.select_tab_card(tab_idx, card_idx, self.tracker))
 
     def select_tab(self, i: int):
-        if self.deck is None or not (0 <= int(i) < len(self.deck.tabs)):
-            return
-        self.select_tab_card(int(i), 0)
+        if self._interview is not None:
+            self._finish_interview_switch(self._interview.select_tab(i, self.tracker))
 
     def next_tab(self, step: int):
-        if self.deck is None or not self.deck.tabs:
-            return
-        self.select_tab(self.deck.active_tab + step)
+        if self._interview is not None and self._interview.deck.tabs:
+            self.select_tab(self._interview.deck.active_tab + step)
 
     def select_card(self, i: int):
-        if self.deck is None:
-            return
-        lang = self.conf.get("language", "es")
-        cards = self.deck.cards_for(self.deck.active_tab, lang)
-        idx = int(i)
-        if not (0 <= idx < len(cards)):
-            return
-        self.select_tab_card(self.deck.active_tab, idx)
+        if self._interview is not None:
+            self._finish_interview_switch(self._interview.select_card(i, self.tracker))
 
     def jump_deck_card(self, flat_index: int):
-        if self.deck is None:
-            return
-        pos = deck_card_at(self.deck, int(flat_index), self.conf.get("language", "es"))
-        if pos is not None:
-            self.select_tab_card(pos[0], pos[1])
+        if self._interview is not None:
+            self._finish_interview_switch(self._interview.jump_deck_card(flat_index, self.tracker))
 
     def next_card(self, step: int):
-        if self.deck is None:
-            return
-        lang = self.conf.get("language", "es")
-        cards = self.deck.cards_for(self.deck.active_tab, lang)
-        if not cards:
-            return
-        self.select_card(self.deck.active_card + step)
+        if self._interview is not None:
+            cards = self._interview.deck.cards_for(self._interview.deck.active_tab, self._interview._lang())
+            if cards:
+                self.select_card(self._interview.deck.active_card + step)
 
     def toggle_pause(self):
         self.paused = not self.paused
@@ -730,33 +577,8 @@ class Prompter(QWidget):
         if cmd == "hide":
             self.toggle_blank()
             return
-        if self.interview_mode:
-            if cmd == "tab":
-                self.select_tab(i)
-            elif cmd == "card":
-                self.select_card(i)
-            elif cmd == "card_jump":
-                self.jump_deck_card(i)
-            elif cmd == "beat_next":
-                self.step_beat(1)
-            elif cmd == "beat_prev":
-                self.step_beat(-1)
-            elif cmd == "timer_reset":
-                self.reset_answer_timer()
-            elif cmd == "next":
-                self.next_card(1)
-            elif cmd == "prev":
-                self.next_card(-1)
-            elif cmd == "fwd":
-                self.offset = min(self.max_offset(), self.offset + self.text_rect().height() * 0.5)
-                self._target_offset = self.offset
-            elif cmd == "back":
-                self.offset = max(0.0, self.offset - self.text_rect().height() * 0.5)
-                self._target_offset = self.offset
-            elif cmd == "restart":
-                self.restart()
-            elif cmd == "toggle":
-                self.toggle_blank()
+        if self._interview is not None:
+            self._interview.handle_remote(self, cmd, i)
             return
         if cmd == "toggle":
             self.toggle_pause()
@@ -780,7 +602,7 @@ class Prompter(QWidget):
             self.jump_section(i)
 
     def moving(self) -> bool:
-        if self.interview_mode:
+        if self._interview is not None:
             return False
         if self.paused or time.monotonic() < self.countdown_end:
             return False
@@ -794,29 +616,17 @@ class Prompter(QWidget):
         now = time.monotonic()
         dt = max(0.0, min(0.1, now - self._last))
         self._last = now
-        if self.interview_mode:
+        if self._interview is not None:
             self._following_word = False
             self._target_offset = self.offset
-            beats = self.current_card_beats()
-            effective_paused = (
-                not bool(self.conf.get("voice"))
-                or self.conf.get("voice_mode") != "words"
-                or self.blanked
-                or not beats
-            )
-            if self.tracker is not None and self.tracker.active:
-                self.tracker.set_paused(effective_paused)
-            if self.using_beat_tracking() and not effective_paused:
-                bidx = min(self.tracker.word_index, len(beats) - 1)
-                if bidx > self.completed_beat:
-                    self.completed_beat = bidx
-                    self.active_beat = min(bidx + 1, len(beats) - 1)
-                    if self.interview_view() == "stepper":
-                        self.offset = 0.0
-                        self._target_offset = 0.0
-                    self.build_doc()
-                    self.beat_changed.emit()
-            interval = FPS_VOICE if self.using_beat_tracking() and not effective_paused else FPS_IDLE
+            advanced, voice_active = self._interview.tick_beats(self.voice, self.tracker, blanked=self.blanked)
+            if advanced:
+                if self._interview.view() == "stepper":
+                    self.offset = 0.0
+                    self._target_offset = 0.0
+                self.build_doc()
+                self.beat_changed.emit()
+            interval = FPS_VOICE if voice_active else FPS_IDLE
             if self.timer.interval() != interval:
                 self.timer.setInterval(interval)
             self.update()
@@ -868,7 +678,7 @@ class Prompter(QWidget):
 
     # ---------- eventos ----------
     def focusNextPrevChild(self, next_child: bool) -> bool:
-        if self.interview_mode:
+        if self._interview is not None:
             self.next_tab(1 if next_child else -1)
             return False
         return super().focusNextPrevChild(next_child)
@@ -892,39 +702,8 @@ class Prompter(QWidget):
             self.change_font(-2)
         elif k == K.Key_Escape:
             self.close()
-        elif self.interview_mode:
-            if k == K.Key_BracketLeft:
-                self.next_tab(-1)
-            elif k == K.Key_BracketRight:
-                self.next_tab(1)
-            elif k == K.Key_PageUp:
-                self.next_card(-1)
-            elif k == K.Key_PageDown:
-                self.next_card(1)
-            elif K.Key_1 <= k <= K.Key_9:
-                self.select_card(k - K.Key_1)
-            elif k == K.Key_H:
-                self.toggle_blank()
-            elif k == K.Key_S:
-                self.toggle_interview_view()
-            elif k == K.Key_Space:
-                self.step_beat(-1 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1)
-            elif k == K.Key_Backspace:
-                self.step_beat(-1)
-            elif k == K.Key_T:
-                self.reset_answer_timer()
-            elif k == K.Key_V:
-                self.conf["voice"] = not self.conf["voice"]
-                self.voice_toggled.emit()
-            elif k == K.Key_Home:
-                self.restart()
-            elif k == K.Key_Up:
-                self.offset = max(0.0, self.offset - 40.0)
-                self._target_offset = self.offset
-            elif k == K.Key_Down:
-                self.offset = min(self.max_offset(), self.offset + 40.0)
-                self._target_offset = self.offset
-            else:
+        elif self._interview is not None:
+            if not self._interview.handle_key(self, k, e.modifiers()):
                 super().keyPressEvent(e)
         elif k == K.Key_Space:
             self.toggle_pause()
@@ -956,7 +735,7 @@ class Prompter(QWidget):
             return
         self.wake()
         self.offset = max(0.0, min(self.max_offset(), self.offset - dy * 0.4))
-        if self.interview_mode:
+        if self._interview is not None:
             self._target_offset = self.offset
         else:
             self.sync_to_offset()
@@ -977,7 +756,7 @@ class Prompter(QWidget):
             self.activateWindow()
             self.setFocus()
             # botón de pausa (esquina superior derecha, solo teleprompter)
-            if not self.interview_mode and self.pause_rect().contains(e.position()):
+            if self._interview is None and self.pause_rect().contains(e.position()):
                 self.toggle_pause()
                 return
             if self.conf["mode"] == "floating":
@@ -995,22 +774,8 @@ class Prompter(QWidget):
 
     def contextMenuEvent(self, e):
         m = QMenu(self)
-        if self.interview_mode and self.deck is not None:
-            m.addAction(self._t("prompter.menu_hide"), self.toggle_blank)
-            m.addAction(self._t("prompter.menu_view"), self.toggle_interview_view)
-            if self.current_card_beats():
-                m.addAction(self._t("prompter.menu_beat_next"), lambda: self.step_beat(1))
-                m.addAction(self._t("prompter.menu_beat_prev"), lambda: self.step_beat(-1))
-            m.addAction(self._t("prompter.menu_timer_reset"), self.reset_answer_timer)
-            if self.deck.tabs:
-                tm = m.addMenu(self._t("prompter.menu_tab"))
-                for i, tab in enumerate(self.deck.tabs):
-                    tm.addAction(f"{i + 1}. {tab.title}", lambda i=i: self.select_tab(i))
-            cards = self.deck.cards_for(self.deck.active_tab, self.conf.get("language", "es"))
-            if cards:
-                cm = m.addMenu(self._t("prompter.menu_card"))
-                for i, card in enumerate(cards):
-                    cm.addAction(f"{i + 1}. {card.title}", lambda i=i: self.select_card(i))
+        if self._interview is not None:
+            self._interview.populate_context_menu(m, self)
         else:
             m.addAction(self._t("prompter.menu_pause"), self.toggle_pause)
             m.addAction(self._t("prompter.menu_restart"), self.restart)
@@ -1061,26 +826,9 @@ class Prompter(QWidget):
         p.fillPath(path, bg)
 
         # haz de voz (teleprompter) o barra de ritmo de respuesta (entrevista)
-        if self.interview_mode and self.deck is not None:
-            elapsed = self.answer_elapsed()
-            target = self.answer_target_sec()
-            zone = self.answer_timer_zone(elapsed)
-            frac = min(1.0, elapsed / float(target)) if target > 0 else 0.0
-            if zone == "over":
-                bar_col = QColor("#ff5555")
-                bar_col.setAlpha(240)
-            elif zone == "warn":
-                bar_col = QColor("#ffb347")
-                bar_col.setAlpha(220)
-            else:
-                acc = c["accent_color"] if is_hex_color(c["accent_color"]) else DEFAULTS["accent_color"]
-                bar_col = QColor(acc)
-                bar_col.setAlpha(140)
-            p.save()
-            p.setClipPath(path)
-            p.fillRect(QRectF(0, 0 if c["mode"] == "notch" else 6, w * frac, 3), bar_col)
-            p.restore()
-        elif not self.interview_mode and c["voice"] and self.voice.stream is not None:
+        if self._interview is not None:
+            self._interview.paint_progress_bar(p, path, w)
+        elif c["voice"] and self.voice.stream is not None:
             lvl = self.voice.level
             bw = w * (0.08 + 0.84 * lvl)
             col = QColor(c["accent_color"])
@@ -1088,31 +836,31 @@ class Prompter(QWidget):
             p.fillRect(QRectF((w - bw) / 2, 0 if c["mode"] == "notch" else 6, bw, 3), col)
 
         # texto
-        tr = self.text_rect()
+        tr_rect = self.text_rect()
         p.save()
-        p.setClipRect(tr)
+        p.setClipRect(tr_rect)
         if c["mirror"]:
             p.translate(w, 0)
             p.scale(-1, 1)
-            tr2 = QRectF(w - tr.right(), tr.top(), tr.width(), tr.height())
+            tr2 = QRectF(w - tr_rect.right(), tr_rect.top(), tr_rect.width(), tr_rect.height())
         else:
-            tr2 = tr
+            tr2 = tr_rect
         p.translate(tr2.left(), tr2.top() - self.offset)
-        self.doc.drawContents(p, QRectF(0, self.offset, tr.width(), tr.height()))
+        self.doc.drawContents(p, QRectF(0, self.offset, tr_rect.width(), tr_rect.height()))
         p.restore()
 
         # degradado inferior para suavizar el corte
-        grad_h = min(30.0, tr.height() / 3)
-        grad = QLinearGradient(0, tr.bottom() - grad_h, 0, tr.bottom())
+        grad_h = min(30.0, tr_rect.height() / 3)
+        grad = QLinearGradient(0, tr_rect.bottom() - grad_h, 0, tr_rect.bottom())
         grad.setColorAt(0.0, QColor(8, 8, 10, 0))
         grad.setColorAt(1.0, bg)
         p.save()
         p.setClipPath(path)
-        p.fillRect(QRectF(0, tr.bottom() - grad_h, w, grad_h), grad)
+        p.fillRect(QRectF(0, tr_rect.bottom() - grad_h, w, grad_h), grad)
         p.restore()
 
         # icono de pausa / reproducción (solo teleprompter)
-        if not self.interview_mode:
+        if self._interview is None:
             pr = self.pause_rect()
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(255, 255, 255, 140 if self.hovering else 70))
@@ -1132,52 +880,8 @@ class Prompter(QWidget):
         f = QFont()
         f.setPointSize(8)
         p.setFont(f)
-        if self.interview_mode and self.deck is not None:
-            tab = self.deck.current_tab()
-            tab_title = tab.title if tab is not None else ""
-            cards = self._cached_cards
-            beats = self._cached_beats
-            if cards:
-                if self.interview_view() == "stepper" and beats:
-                    status = self._t(
-                        "prompter.status_interview_stepper",
-                        tab=tab_title,
-                        card=self.deck.active_card + 1,
-                        total=len(cards),
-                        beat=min(self.active_beat, len(beats) - 1) + 1,
-                        beats=len(beats),
-                    )
-                else:
-                    status = self._t(
-                        "prompter.status_interview",
-                        tab=tab_title,
-                        card=self.deck.active_card + 1,
-                        total=len(cards),
-                    )
-            else:
-                status = self._t("prompter.status_interview_empty", tab=tab_title)
-            if self.using_beat_tracking():
-                if beats:
-                    done = max(0, min(len(beats), self.completed_beat + 1))
-                    status += self._t("prompter.status_beats_voice", done=done, total=len(beats))
-                else:
-                    status += self._t("prompter.status_voice")
-            p.drawText(QRectF(10, 4, w * 0.65, 16), Qt.AlignmentFlag.AlignLeft, status)
-
-            elapsed = self.answer_elapsed()
-            target = self.answer_target_sec()
-            zone = self.answer_timer_zone(elapsed)
-            if zone == "over":
-                timer_col = QColor("#ff5555")
-                timer_col.setAlpha(245)
-            elif zone == "warn":
-                timer_col = QColor("#ffb347")
-                timer_col.setAlpha(235)
-            else:
-                timer_col = QColor(255, 255, 255, 130)
-            p.setPen(timer_col)
-            timer_txt = f"{format_duration(elapsed)} / {format_duration(target)}"
-            p.drawText(QRectF(w * 0.5, 4, w * 0.5 - 12, 16), Qt.AlignmentFlag.AlignRight, timer_txt)
+        if self._interview is not None:
+            self._interview.paint_status_and_timer(p, w, self.voice, self.tracker)
         else:
             if self.using_word_tracking():
                 status = self._t("prompter.status_words")

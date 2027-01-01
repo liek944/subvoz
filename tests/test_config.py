@@ -316,3 +316,71 @@ def test_migrate_legacy_config_rejects_symlinks(tmp_path, monkeypatch):
     (xdg4 / "mirada" / "config.json").write_text('{"speed": 77}', encoding="utf-8")
     (xdg4 / "subvoz").symlink_to(tmp_path / "does_not_exist")
     assert config.migrate_legacy_config() is False
+
+
+def test_uninstall_script_preserves_models_unless_purge(tmp_path):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    script = Path(__file__).resolve().parents[1] / "uninstall.sh"
+    bash = shutil.which("bash")
+    if not script.is_file() or not bash:
+        pytest.skip("uninstall.sh or bash unavailable")
+
+    def setup_tree(root: Path) -> dict[str, str]:
+        home = root / "home"
+        data = root / "data"
+        cfg = root / "config"
+        state = root / "state"
+        for p in (
+            home / ".local" / "bin",
+            data / "subvoz" / "venv" / "bin",
+            data / "subvoz" / "models" / "en",
+            data / "applications",
+            data / "icons" / "hicolor" / "scalable" / "apps",
+            cfg / "subvoz",
+            state / "subvoz",
+        ):
+            p.mkdir(parents=True, exist_ok=True)
+        (home / ".local" / "bin" / "subvoz").write_text("#!/bin/sh\n", encoding="utf-8")
+        (data / "subvoz" / "venv" / "bin" / "subvoz").write_text("", encoding="utf-8")
+        (data / "subvoz" / "models" / "en" / "tokens.txt").write_text("a\n", encoding="utf-8")
+        (data / "applications" / "subvoz.desktop").write_text("", encoding="utf-8")
+        (data / "icons" / "hicolor" / "scalable" / "apps" / "subvoz.svg").write_text("", encoding="utf-8")
+        (cfg / "subvoz" / "config.json").write_text("{}", encoding="utf-8")
+        (state / "subvoz" / "crash.log").write_text("log\n", encoding="utf-8")
+        return {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(home),
+            "XDG_DATA_HOME": str(data),
+            "XDG_CONFIG_HOME": str(cfg),
+            "XDG_STATE_HOME": str(state),
+        }
+
+    # 1. Por defecto borra venv y accesos, pero conserva modelos, config y state.
+    r1 = tmp_path / "default"
+    env1 = setup_tree(r1)
+    subprocess.run([bash, str(script)], env=env1, check=True, capture_output=True, text=True)
+    assert not (r1 / "data" / "subvoz" / "venv").exists()
+    assert not (r1 / "home" / ".local" / "bin" / "subvoz").exists()
+    assert (r1 / "data" / "subvoz" / "models" / "en" / "tokens.txt").is_file()
+    assert (r1 / "config" / "subvoz" / "config.json").is_file()
+    assert (r1 / "state" / "subvoz" / "crash.log").is_file()
+
+    # 2. Sin modelos, rmdir limpia $DATA/subvoz vacío por defecto.
+    r2 = tmp_path / "no_models"
+    env2 = setup_tree(r2)
+    shutil.rmtree(r2 / "data" / "subvoz" / "models")
+    subprocess.run([bash, str(script)], env=env2, check=True, capture_output=True, text=True)
+    assert not (r2 / "data" / "subvoz").exists()
+
+    # 3. Con --purge borra también models/, config/subvoz y state/subvoz.
+    r3 = tmp_path / "purge"
+    env3 = setup_tree(r3)
+    subprocess.run([bash, str(script), "--purge"], env=env3, check=True, capture_output=True, text=True)
+    assert not (r3 / "data" / "subvoz").exists()
+    assert not (r3 / "config" / "subvoz").exists()
+    assert not (r3 / "state" / "subvoz").exists()

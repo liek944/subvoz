@@ -2340,3 +2340,70 @@ def test_jump_section_clamps_to_max_offset_in_tall_window(qapp, tmp_path, monkey
 
     p.close()
     qapp.processEvents()
+
+
+def test_settings_preserves_disconnected_input_device(qapp, tmp_path, monkeypatch):
+    from subvoz import settings as st
+    from subvoz.config import load_conf
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(st, "input_devices", lambda: [(1, "Built-in Mic")])
+
+    # Micrófono desconectado guardado se conserva en español y en inglés al editar otro ajuste.
+    for lang, label in (("es", "7 (no conectado)"), ("en", "7 (disconnected)")):
+        conf = load_conf()
+        conf.update(language=lang, input_device="7", speed=45)
+        d = st.SettingsDialog(conf)
+        assert d.device.currentData() == "7"
+        assert d.device.currentText() == label
+        d.speed.setValue(80)
+        d.apply()
+        assert conf["input_device"] == "7"
+        assert conf["speed"] == 80
+        d.close()
+
+    # Micrófono conectado o predeterminado no añade elemento fantasma.
+    conf_conn = load_conf()
+    conf_conn.update(language="en", input_device="1")
+    d_conn = st.SettingsDialog(conf_conn)
+    assert d_conn.device.count() == 2
+    assert d_conn.device.currentData() == "1"
+    d_conn.close()
+
+    conf_def = load_conf()
+    conf_def.update(language="en", input_device="")
+    d_def = st.SettingsDialog(conf_def)
+    assert d_def.device.count() == 2
+    assert d_def.device.currentData() == ""
+    d_def.close()
+    qapp.processEvents()
+
+
+def test_modular_interview_ui_and_hud_separation(qapp, tmp_path, monkeypatch):
+    from subvoz import app as app_mod
+    from subvoz.audio import VoiceMeter
+    from subvoz.interview_hud import InterviewHud
+    from subvoz.interview_ui import InterviewWorkspace, StarCardDialog
+    from subvoz.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert app_mod.StarCardDialog is StarCardDialog
+
+    w = app_mod.MainWindow()
+    assert isinstance(w.interview_panel, InterviewWorkspace)
+
+    p_tp = Prompter(w.conf, "# Uno\nHola", VoiceMeter())
+    assert p_tp._interview is None
+    assert p_tp.interview_mode is False
+    p_tp.close()
+
+    w.set_app_mode("interview")
+    w.conf["voice"] = False
+    w.start_prompter()
+    assert w.prompter is not None
+    assert isinstance(w.prompter._interview, InterviewHud)
+    assert w.prompter.interview_mode is True
+
+    w.stop_prompter()
+    w.close()
+    qapp.processEvents()

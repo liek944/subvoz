@@ -228,6 +228,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     ),
     "settings.mic": ("Micrófono", "Microphone"),
     "settings.mic_default": ("Predeterminado del sistema", "System default"),
+    "settings.mic_disconnected": ("{name} (no conectado)", "{name} (disconnected)"),
     "settings.countdown": ("Cuenta regresiva", "Countdown"),
     "settings.hover": ("Pausar al pasar el mouse", "Pause on mouse hover"),
     "settings.mirror": (
