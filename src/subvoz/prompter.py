@@ -86,6 +86,7 @@ class Prompter(QWidget):
         self.active_beat = 0
         self.completed_beat = -1
         self._timer_start = time.monotonic()
+        self._displayed_pos: tuple[int, int] | None = None
         if self.deck is not None:
             self.deck.active_tab = int(active_tab)
             self.deck.active_card = int(active_card)
@@ -305,6 +306,8 @@ class Prompter(QWidget):
             self.words = []
             self.sections = []
             self.clamp_beat()
+            if self.deck is not None:
+                self._displayed_pos = (self.deck.active_tab, self.deck.active_card)
             self._sync_interview_tracker(reset_aligner=False)
             self.doc.setHtml(self._build_interview_html(accent, text_color))
             self.relayout()
@@ -613,9 +616,13 @@ class Prompter(QWidget):
         if self.deck is None or not self.deck.tabs:
             return
         lang = self.conf.get("language", "es")
-        self.deck.active_tab = max(0, min(len(self.deck.tabs) - 1, int(tab_idx)))
-        self.deck.active_card = int(card_idx)
-        self.deck.clamp(lang)
+        clamped_tab = max(0, min(len(self.deck.tabs) - 1, int(tab_idx)))
+        cards = self.deck.cards_for(clamped_tab, lang)
+        clamped_card = max(0, min(len(cards) - 1, int(card_idx))) if cards else 0
+        self.deck.active_tab = clamped_tab
+        self.deck.active_card = clamped_card
+        if self._displayed_pos == (clamped_tab, clamped_card):
+            return
         self.offset = 0.0
         self._target_offset = 0.0
         self.countdown_end = 0.0
@@ -628,9 +635,9 @@ class Prompter(QWidget):
         self.wake()
 
     def select_tab(self, i: int):
-        if self.deck is None or not self.deck.tabs:
+        if self.deck is None or not (0 <= int(i) < len(self.deck.tabs)):
             return
-        self.select_tab_card(i, 0)
+        self.select_tab_card(int(i), 0)
 
     def next_tab(self, step: int):
         if self.deck is None or not self.deck.tabs:
@@ -641,9 +648,11 @@ class Prompter(QWidget):
         if self.deck is None:
             return
         lang = self.conf.get("language", "es")
-        if not self.deck.cards_for(self.deck.active_tab, lang):
+        cards = self.deck.cards_for(self.deck.active_tab, lang)
+        idx = int(i)
+        if not (0 <= idx < len(cards)):
             return
-        self.select_tab_card(self.deck.active_tab, i)
+        self.select_tab_card(self.deck.active_tab, idx)
 
     def jump_deck_card(self, flat_index: int):
         if self.deck is None:
@@ -931,7 +940,10 @@ class Prompter(QWidget):
             return
         self.wake()
         self.offset = max(0.0, min(self.max_offset(), self.offset - dy * 0.4))
-        self.sync_to_offset()
+        if self.interview_mode:
+            self._target_offset = self.offset
+        else:
+            self.sync_to_offset()
 
     def enterEvent(self, e):
         self.wake()

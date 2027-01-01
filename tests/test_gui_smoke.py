@@ -1970,3 +1970,148 @@ def test_mainwindow_interview_voice_beat_lifecycle_fallback_and_remote(qapp, tmp
     w.stop_prompter()
     w.close()
     qapp.processEvents()
+
+
+def test_interview_prompter_wheel_and_boundary_navigation_preserve_state(qapp, tmp_path, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QEvent, QPoint, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.interview import BeatMatcher, InterviewDeck, InterviewTab
+    from subvoz.prompter import Prompter
+
+    class _SpyBeatTracker:
+        def __init__(self) -> None:
+            self.active = True
+            self.word_index = -1
+            self.seeks: list[int] = []
+            self.aligners: list[BeatMatcher] = []
+
+        def set_paused(self, paused: bool) -> None:
+            pass
+
+        def seek(self, idx: int) -> None:
+            self.seeks.append(idx)
+            self.word_index = idx
+
+        def set_aligner(self, aligner: BeatMatcher) -> None:
+            self.aligners.append(aligner)
+            self.word_index = aligner.cursor
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(
+        language="en",
+        app_mode="interview",
+        interview_view="card",
+        voice=True,
+        voice_mode="words",
+        countdown=0,
+        notch_height=100,
+    )
+    long_line = "Detailed context with many words so the cue card scrolls vertically in the notch window. " * 3
+    deck = InterviewDeck(
+        tabs=[
+            InterviewTab(
+                "STAR",
+                f"# Outage [crisis]\n"
+                f"S: {long_line}\n"
+                f"T: {long_line}\n"
+                f"A: {long_line}\n"
+                f"R: {long_line}\n\n"
+                f"# Second Story [ownership]\n"
+                f"S: {long_line}\n"
+                f"R: {long_line}\n",
+            ),
+            InterviewTab("Questions", "# Hiring Manager [team]\n- What does 90-day success look like?\n"),
+        ],
+        active_tab=0,
+        active_card=0,
+    )
+    voice = VoiceMeter()
+    voice.stream = object()
+    tracker = _SpyBeatTracker()
+    p = Prompter(conf, "", voice, tracker=tracker, deck=deck, active_tab=0, active_card=0)
+    positions: list[tuple[int, int]] = []
+    p.deck_position_changed.connect(lambda t, c: positions.append((t, c)))
+
+    def key(k):
+        p.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier))
+
+    # 1. Rueda del ratón en modo Entrevista desplaza la tarjeta sin llamar tracker.seek(-1).
+    tracker.word_index = 1
+    p.tick()
+    assert p.completed_beat == 1 and p.active_beat == 2
+    p._timer_start = time.monotonic() - 75.0
+    p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(0, -240)))
+    scrolled_offset = p.offset
+    assert scrolled_offset > 0.0
+    assert p._target_offset == scrolled_offset
+    assert tracker.seeks == []
+    assert p.completed_beat == 1
+
+    # El seguimiento de puntos por voz continúa con normalidad tras desplazar con la rueda.
+    tracker.word_index = 2
+    p.tick()
+    assert p.completed_beat == 2 and p.active_beat == 3
+
+    # 2. Pulsaciones en los bordes o a la misma tarjeta no borran temporizador, check-offs ni scroll.
+    aligners_before = len(tracker.aligners)
+    for k in (Qt.Key.Key_PageUp, Qt.Key.Key_1, Qt.Key.Key_5, Qt.Key.Key_BracketLeft):
+        key(k)
+    p.handle_remote("tab", 0)
+    p.handle_remote("card", 0)
+    p.handle_remote("card_jump", 0)
+    assert (deck.active_tab, deck.active_card) == (0, 0)
+    assert p.completed_beat == 2
+    assert p.offset == scrolled_offset
+    assert p.answer_elapsed() >= 74.0
+    assert len(tracker.aligners) == aligners_before
+    assert positions == []
+
+    # 3. En la última tarjeta de la pestaña 0, PgDn / 5 / 2 / [ tampoco reinician ni regresan a tarjeta 0.
+    key(Qt.Key.Key_PageDown)
+    assert (deck.active_tab, deck.active_card) == (0, 1)
+    assert positions == [(0, 1)]
+    tracker.word_index = 0
+    p.tick()
+    assert p.completed_beat == 0
+    p._timer_start = time.monotonic() - 75.0
+    p.wheelEvent(SimpleNamespace(angleDelta=lambda: QPoint(0, -240)))
+    card1_offset = p.offset
+    assert card1_offset > 0.0
+    aligners_before = len(tracker.aligners)
+    for k in (Qt.Key.Key_PageDown, Qt.Key.Key_5, Qt.Key.Key_2, Qt.Key.Key_BracketLeft):
+        key(k)
+    assert (deck.active_tab, deck.active_card) == (0, 1)
+    assert p.completed_beat == 0
+    assert p.offset == card1_offset
+    assert p.answer_elapsed() >= 74.0
+    assert len(tracker.aligners) == aligners_before
+    assert positions == [(0, 1)]
+
+    # 4. En la última pestaña, ] y PgDn son no-op.
+    key(Qt.Key.Key_BracketRight)
+    assert (deck.active_tab, deck.active_card) == (1, 0)
+    p._timer_start = time.monotonic() - 75.0
+    aligners_before = len(tracker.aligners)
+    key(Qt.Key.Key_BracketRight)
+    key(Qt.Key.Key_PageDown)
+    assert (deck.active_tab, deck.active_card) == (1, 0)
+    assert p.answer_elapsed() >= 74.0
+    assert len(tracker.aligners) == aligners_before
+
+    # 5. Si MainWindow muta deck antes de llamar select_tab_card, el cambio real sí se aplica.
+    deck.active_tab = 0
+    deck.active_card = 0
+    p.select_tab_card(0, 0)
+    assert (deck.active_tab, deck.active_card) == (0, 0)
+    assert p.answer_elapsed() < 2.0
+    assert "Outage" in p.doc.toPlainText()
+
+    p.close()
+    qapp.processEvents()

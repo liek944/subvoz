@@ -93,6 +93,30 @@ def _prefix_within_one_edit(a: list[str], b: list[str]) -> bool:
     return a[i + 1:] == b[i:]
 
 
+def consumed_prefix(prev_tokens: list[str], consumed: int, tokens: list[str]) -> int:
+    """Calcula cuántos tokens iniciales siguen ya consumidos tras una revisión del ASR."""
+    if consumed <= 0:
+        return 0
+    limit = min(consumed, len(tokens))
+    common = 0
+    while common < limit and prev_tokens[common] == tokens[common]:
+        common += 1
+    if common == consumed:
+        return common
+    last_idx = consumed - 1
+    last_tok = prev_tokens[last_idx]
+    if common == last_idx and common < len(tokens) and _is_refinement(last_tok, tokens[common]):
+        return consumed
+    for j in (last_idx, last_idx + 1, last_idx - 1):
+        if (
+            0 <= j < len(tokens)
+            and _is_refinement(last_tok, tokens[j])
+            and _prefix_within_one_edit(prev_tokens[:last_idx], tokens[:j])
+        ):
+            return j + 1
+    return common
+
+
 def word_similarity(a: str, b: str) -> float:
     """Similitud normalizada 0..1; palabras de <=3 letras exigen coincidencia exacta."""
     if not a or not b:
@@ -165,26 +189,7 @@ class ScriptAligner:
         return None
 
     def _consumed_prefix(self, tokens: list[str]) -> int:
-        if self._utt_consumed == 0:
-            return 0
-        limit = min(self._utt_consumed, len(tokens))
-        common = 0
-        while common < limit and self._utt_tokens[common] == tokens[common]:
-            common += 1
-        if common == self._utt_consumed:
-            return common
-        last_idx = self._utt_consumed - 1
-        last_tok = self._utt_tokens[last_idx]
-        if common == last_idx and common < len(tokens) and _is_refinement(last_tok, tokens[common]):
-            return self._utt_consumed
-        for j in (last_idx, last_idx + 1, last_idx - 1):
-            if (
-                0 <= j < len(tokens)
-                and _is_refinement(last_tok, tokens[j])
-                and _prefix_within_one_edit(self._utt_tokens[:last_idx], tokens[:j])
-            ):
-                return j + 1
-        return common
+        return consumed_prefix(self._utt_tokens, self._utt_consumed, tokens)
 
     def feed_partial(self, text: str) -> int | None:
         """Procesa texto parcial acumulado del ASR y devuelve el nuevo cursor si avanzó."""

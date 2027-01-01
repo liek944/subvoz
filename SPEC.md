@@ -1,18 +1,18 @@
 # Subvoz — Architecture, Audit & Hardening Specification
-**Updated:** 2026-12-31 (Round 1, Round 2, Round 3 & `REBRAND-01` Subvoz Rebrand Completed; `v0.1.0`)  
-**Baseline Verified:** 125/125 tests passing across 10 suites (`QT_QPA_PLATFORM=offscreen pytest -v`; `80 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, `uv build` (`subvoz-0.1.0`) passing, `node --check` on ES/EN remote JS passing, Qt-free 8/8 import check passing  
-**Prior History:** Evolved from Mirada (`v0.1.0`–`v0.5.0`, MIT); `SPEECH-01` (`4c7e584`) & `SPEECH-02`; upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); `INT-01` (`bd383cc`), `INT-02` (`4e10ff7`) & `INT-03` (`bcea55c`); rebranded to **Subvoz `v0.1.0`** in `REBRAND-01`  
-**Active Roadmap:** Round 1 (`5/5`), Round 2 (`2/2`), Round 3 (`3/3`), and `REBRAND-01` (`1/1`) COMPLETED
+**Updated:** 2027-01-01 (Round 1, Round 2, Round 3 & `REBRAND-01` Completed; Round 4 Audit & Hardening Planned; `v0.1.0`)  
+**Baseline Verified:** 128/128 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/subvoz/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `82 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` on ES/EN remote `<script>` passing  
+**Prior Releases / Cycles:** Evolved from Mirada (`v0.1.0`–`v0.5.0`, MIT); Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`); Round 2 (`SPEECH-01` `4c7e584`, `SPEECH-02`); upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); Round 3 (`INT-01` `bd383cc`, `INT-02` `4e10ff7`, `INT-03` `bcea55c`); `REBRAND-01` (`8708447`, Subvoz `v0.1.0`); `162293e` (Subvoz dual-mode media refresh)  
+**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05` COMPLETED; `HARDEN-06` through `HARDEN-08` PLANNED, `1/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
 
 ---
 
 ## Executive Summary
 
-**What this repo does:** Subvoz (evolved from Mirada, MIT) is a Linux (and experimental macOS) desktop teleprompter and dual-mode interview cue-card HUD (Python 3.10+ / PySide6 / NumPy / sounddevice, with optional `sherpa-onnx` offline speech recognition). In classic **Teleprompter** mode, it displays a continuous script in an always-on-top notch strip under the webcam or a floating window, advancing while the user speaks (volume or offline EN/ES word tracking) and jumping between `#` sections. In Round 3 **Interview** mode (Path 2 dual-mode evolution), it adds multi-tab cue-card decks, isolated glanceable STAR scenario cards with competency tags and answer pacing, tabbed/searchable phone remote switching, and optional offline voice beat tracking. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages, and performs a one-time non-destructive migration of legacy `~/.config/mirada` and `~/.local/share/mirada/models` user data.  
-**Assumed runtime:** Single-user Linux desktop (X11 or Wayland via XWayland, plus experimental macOS Cocoa, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone streaming ~47 chunks/s at 48 kHz / `blocksize=1024`, optional trusted LAN Wi-Fi for phone control) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
+**What this repo does:** Subvoz (evolved from Mirada, MIT) is a Linux (and experimental macOS) desktop teleprompter and dual-mode interview cue-card HUD (Python 3.10+ / PySide6 / NumPy / sounddevice, with optional `sherpa-onnx` offline speech recognition). In classic **Teleprompter** mode, it displays a continuous script in an always-on-top notch strip under the webcam or a floating window, advancing while the user speaks (volume or offline EN/ES word tracking) and jumping between `#` sections. In **Interview** mode, it adds multi-tab cue-card decks, isolated glanceable STAR scenario cards with competency tags and answer pacing, tabbed/searchable phone remote switching, and optional offline voice beat tracking. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages, and performs a one-time non-destructive migration of legacy `~/.config/mirada` and `~/.local/share/mirada/models` user data.  
+**Assumed runtime / load:** Single-user Linux desktop (X11 or Wayland via XWayland, plus experimental macOS Cocoa, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone streaming ~47 chunks/s at 48 kHz / `blocksize=1024`, scripts and 5–50 card multi-tab interview decks, optional trusted LAN Wi-Fi for one phone remote polling every 2 s) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`, findings #1–#14), Round 2 (`SPEECH-01`–`SPEECH-02`, findings #15–#19), and upstream merge `b1d52ce` are verified clean (`99/99` passing). Round 3 (`INT-01`–`INT-03`) adds Dual-Mode Interview & Cue-Card HUD capabilities without breaking existing teleprompter workflows or adding new runtime dependencies.  
-**Lean Opportunity:** Reuse the existing `Prompter` notch/floating window, `RemoteBridge` authenticated HTTP server, and `WordTracker`/`sherpa-onnx` pipeline for Interview mode instead of duplicating windowing, HTTP, or ASR infrastructure.
+**Verdict:** Base test/lint/metadata gates are green (`125/125` passing), but a fresh `v0.1.0` audit uncovered 6 Must-Fix defects (`#20`–`#25`): Interview mouse-wheel scrolling resets offline voice beat tracking to `-1`, opening a non-deck `.json` wipes the user's deck, edge card/tab presses wipe the answer timer and beat check-offs, ASR prefix revisions replay consumed tokens in `BeatMatcher`, non-finite JSON numbers (`NaN`/`Infinity`) crash startup, and first-run autosave/deck export can leave private files readable (`0755`/`0644`). Fix `HARDEN-05` and `HARDEN-06` first.  
+**Lean Opportunity:** `-50 lines, -0 dependencies possible` by consolidating 3+ duplicated atomic `0600` file writers into one `atomic_write_private()` helper, deleting no-op `Prompter.moveEvent()` and unused remote state/command plumbing (`interview_view`, `prev_tab`, `next_tab`, `load_deck(path=)`), caching parsed interview cards instead of re-parsing 40×/s in `Prompter` and 37×/keystroke in `MainWindow`, and separating Interview UI helpers out of the 1,100-line `Prompter` and 1,000-line `MainWindow` classes.
 
 ---
 
@@ -96,6 +96,42 @@
     - **Fix:** In `WordTracker._worker`, skip calling `aligner.feed_partial(text)` when `not endpoint` and `text == prev_text` (clearing `prev_text` on reset/endpoint); in `ScriptAligner.feed_partial()`, compute the exact unchanged prefix `full_common` against `self._utt_tokens` and start the scan at `max(self._utt_consumed, full_common) + 1` whenever `_utt_consumed` did not shrink. Add unit tests verifying unchanged/growing off-script partials avoid rescanning and still match once on-script speech resumes.
     - **If we skip it:** Talking off-script or answering a question drops live audio chunks and causes sluggish seek/pause responsiveness when returning to the script.
 
+20. **[Resolved in `HARDEN-05`] Mouse wheel scrolling resets offline voice beat tracking in Interview mode** (`src/subvoz/prompter.py:L928-935`, `src/subvoz/prompter.py:L493-499`)
+    - **What this is:** `Prompter.wheelEvent()` scrolls tall scripts and tall interview cue-cards.
+    - **Problem:** In Interview mode, `wheelEvent()` still calls `self.sync_to_offset()`, which calls `word_index_for_offset()` over `self.word_y` (always empty in Interview mode), returning `-1`, and then calls `self.tracker.seek(-1)`. Verified via offscreen repro: scrolling after Beat 1 (`completed_beat = 1`, `tracker.cursor = 1`) resets `BeatMatcher.cursor` to `-1`, pushing Beats 4–5 outside its 4-beat lookahead window and halting voice check-offs.
+    - **Fix:** In `Prompter.wheelEvent()`, when `self.interview_mode` is true, update only `self._target_offset = self.offset` (matching `keyPressEvent` Up/Down and remote `fwd`/`back`) without calling `sync_to_offset()`. Add a regression test in `tests/test_gui_smoke.py`.
+    - **If we skip it:** Scrolling a tall interview card with the mouse wheel silently breaks offline voice beat tracking for the remainder of the answer.
+
+21. **Opening a non-deck `.json` file in Interview mode wipes the user's saved deck** (`src/subvoz/app.py:L612-625`)
+    - **What this is:** `MainWindow.open_file()` loading `.json` deck files in Interview mode.
+    - **Problem:** Any valid JSON file lacking a `"tabs"` list (e.g., `config.json` or `package.json`) passes `json.loads()` and is passed directly to `sanitize_deck()`, which falls back to `sample_deck()`, replaces `self.deck`, sets `self._deck_dirty = True`, and binds `self.deck_path = path`. Verified via offscreen repro: 5 s autosave then overwrites `~/.config/subvoz/interview_deck.json` with `sample_deck()`, destroying the user's real notes, and `Ctrl+S` overwrites the opened foreign JSON file.
+    - **Fix:** Validate that `raw` is a `dict` with a non-empty `"tabs"` list containing at least one `dict` entry before mutating `self.deck` or `self.deck_path`; otherwise surface the localized `file.open_error` warning and return.
+    - **If we skip it:** Choosing the wrong `.json` file in the open dialog silently destroys the user's real interview deck and risks overwriting the chosen file.
+
+22. **[Resolved in `HARDEN-05`] Boundary card/tab presses wipe the answer timer and voice check-offs on the card already shown** (`src/subvoz/prompter.py:L612-662`)
+    - **What this is:** `Prompter.select_tab_card()`, `select_card()`, `next_card()`, and `next_tab()` handling live interview navigation.
+    - **Problem:** Pressing `PgDn` on the last card, `PgUp` on the first card, `]` on the last tab, or `5` on a 2-card tab clamps back to the card already displayed, yet `select_tab_card()` unconditionally resets `offset = 0.0`, `active_beat = 0`, `completed_beat = -1`, `_timer_start`, and `BeatMatcher`. Verified via offscreen repro: `PgDn` on card 2/2 or `Key_5` on a 2-card tab immediately clears `completed_beat = 1` to `-1` and resets a 75 s timer to `0.0 s`.
+    - **Fix:** Track the last displayed `(tab, card)` tuple on `Prompter` (because `MainWindow` mutates the shared `deck` before calling in), ignore out-of-range indices in `select_card()`, and return early in `select_tab_card()` when the clamped `(tab, card)` has not changed.
+    - **If we skip it:** One stray edge keypress or phone tap resets the live interview pacing timer and discards all voice beat check-offs.
+
+23. **[Resolved in `HARDEN-05`] Mid-sentence ASR prefix revisions replay consumed tokens and falsely check off the next beat** (`src/subvoz/interview.py:L249-266`)
+    - **What this is:** `BeatMatcher.feed_partial()` scanning cumulative ASR partial transcripts in Interview mode.
+    - **Problem:** Unlike `ScriptAligner`, `BeatMatcher` tracks only the exact common prefix against the previous partial (`common`) with no `_utt_consumed` offset. Verified via unit repro: when ASR refines an early filler word (`"um database migration"` → `"uh database migration"`, or `"um the payment latency tripled"` → `"uh the payment latency tripled"`), `common` drops to `0` and replays already-consumed tokens against subsequent beats, immediately checking off Beat 1 whenever Beat 0 and Beat 1 share two domain words.
+    - **Fix:** Track `_utt_consumed` in `BeatMatcher` (advancing it when `cursor` advances, tolerating a single-edit prefix revision just like `ScriptAligner._consumed_prefix`) and scan only `tokens[max(common, self._utt_consumed):]`. Add regression tests in `tests/test_interview.py`.
+    - **If we skip it:** Routine streaming ASR corrections prematurely check off upcoming STAR beats before they are spoken.
+
+24. **Non-finite JSON numbers (`NaN` / `Infinity`) crash startup in `sanitize()` and `sanitize_deck()`** (`src/subvoz/config.py:L157-167`, `src/subvoz/config.py:L191-197`, `src/subvoz/interview.py:L503-518`)
+    - **What this is:** Numeric validation in `config.sanitize()` and `interview.sanitize_deck()`.
+    - **Problem:** Python's `json.loads()` accepts non-standard `NaN` and `Infinity`, and `sanitize()` / `sanitize_deck()` run `int(val)` on any `int | float` outside `load_conf()`'s and `load_deck()`'s `try/except`. Verified via repro: `{"speed": NaN}` raises `ValueError`, `{"speed": Infinity}` and `{"float_geometry": [Infinity, 0, 100, 100]}` raise `OverflowError`, and `{"active_tab": NaN, ...}` crashes `sanitize_deck()`.
+    - **Fix:** Guard every `int | float` conversion with `math.isfinite(val)` in `config.sanitize()` and `interview.sanitize_deck()` (and/or pass `parse_constant` to `json.loads`). Add unit tests in `tests/test_config.py` and `tests/test_interview.py`.
+    - **If we skip it:** A corrupted `config.json` or `interview_deck.json` containing `NaN` or `Infinity` prevents Subvoz from launching.
+
+25. **First-run autosave creates `~/.config/subvoz` at `0755` and writes `guion.md` / exported decks at `0644`** (`src/subvoz/app.py:L576-586`, `src/subvoz/app.py:L656-669`, `src/subvoz/config.py:L200-213`)
+    - **What this is:** Persistence permissions and atomicity for `guion.md`, `config.json`, and exported interview decks.
+    - **Problem:** Verified via repro under default umask `022`: if `MainWindow.save_internal()` autosaves `guion.md` on a fresh install before `save_conf()` runs, `path.parent.mkdir(parents=True, exist_ok=True)` creates `~/.config/subvoz` at `0o755` and writes `guion.md` at `0o644`, and `save_conf()` never tightens an existing directory's mode. Separately, `MainWindow.save_file()` in Interview mode calls `self.deck_path.write_text(...)` directly (non-atomic, `0o644`) instead of reusing `save_deck(deck, self.deck_path)`.
+    - **Fix:** Add one shared `atomic_write_private()` helper in `src/subvoz/config.py` that ensures `0o700` on `config_dir()`, writes temp files with `0o600`, unlinks `.tmp` on write failure, and replaces atomically; use it across `save_conf()`, `migrate_legacy_config()`, `save_internal()`, and `save_deck()`, and call `save_deck(..., self.deck_path)` in `save_file()`.
+    - **If we skip it:** Other local accounts on shared Linux machines can read autosaved scripts and exported interview notes, and interrupted deck exports risk truncated files.
+
 ---
 
 ### Should Fix
@@ -142,6 +178,48 @@
     - **Fix:** Export one `word_index_for_block(words, block_index)` helper in `aligner.py` (used by `Prompter.jump_section` and delegated to by `ScriptAligner.word_index_for_block`), remove `seek_word` from `_configure_audio_tracking()`, and let `open_settings()` call `self.prompter._sync_manual_offset()` (or a public `sync_to_offset()`).
     - **If we skip it:** Sync fixes like #15 must be kept in lockstep across duplicate helpers and direct writes to private widget fields, and `V` needlessly resets the speech stream twice.
 
+26. **Active interview tab is re-parsed up to 40×/s in `Prompter` and 37× per keystroke in `MainWindow`** (`src/subvoz/prompter.py:L775`, `src/subvoz/prompter.py:L1111`, `src/subvoz/app.py:L400-411`, `src/subvoz/app.py:L893-929`)
+    - **What this is:** Markdown card parsing (`parse_cards`) driving the Interview HUD timer/status bar, editor competency tag bar, and remote state sync.
+    - **Problem:** Both `Prompter.tick()` and `Prompter.paintEvent()` call `parse_cards()` on every tick (40 full parses/s at `FPS_VOICE = 50 ms`, 8/s even idle at `FPS_IDLE = 250 ms`). Verified via benchmark on an 8-tab (48-card) deck: a single keystroke calls `parse_cards()` **37 times** (`6.66 ms`), and each 500 ms `push_state()` calls it **11 times** (`1.91 ms`).
+    - **Fix:** Cache the active tab's parsed cards and current beats inside `Prompter.build_doc()` (reading cached tuples in `tick()` and `paintEvent()`), and parse the deck once per edit inside `MainWindow` instead of re-parsing in every helper.
+    - **If we skip it:** Laptop battery drains faster while the Interview HUD sits idle, and editing larger decks becomes sluggish with the phone remote active.
+
+27. **Phone remote clears and rebuilds tab, tag, card, beat, and section DOM lists every 2 seconds** (`src/subvoz/remote.py:L113-143`)
+    - **What this is:** Embedded mobile web UI polling `/api/state` every 2 seconds (`setInterval(load, 2000)`).
+    - **Problem:** Every poll unconditionally runs `innerHTML = ''` on `#tabs`, `#tags`, `#cards`, `#beats`, and `#secs` even when state has not changed, resetting horizontal scroll on mobile `#tabs`/`#tags` bars back to `0` every 2 seconds and dropping taps when a button is destroyed mid-press.
+    - **Fix:** Compute compact JSON signatures for each list plus active indices and only rebuild a DOM container when its signature changes.
+    - **If we skip it:** Scrolling wide tab/tag strips on a phone jumps back to the start every 2 seconds and card taps can be swallowed mid-interview.
+
+28. **Embedded phone remote JavaScript is not syntax-checked in `pytest` or CI** (`tests/test_remote.py:L127-229`, `.github/workflows/ci.yml:L1-35`)
+    - **What this is:** Inline `<script>` inside `_REMOTE_TEMPLATE` in `src/subvoz/remote.py`.
+    - **Problem:** `tests/test_remote.py` only asserts HTML substrings, and `.github/workflows/ci.yml` never runs a JS syntax check on `remote_page()`. A JS syntax error passes all 125 tests and CI while breaking the phone remote completely.
+    - **Fix:** Add a test in `tests/test_remote.py` extracting `<script>...</script>` from `remote_page("es")` and `remote_page("en")` and running `node --check` (skipping cleanly only if `node` is not installed; `ubuntu-latest` CI has `node`).
+    - **If we skip it:** Any typo in the embedded remote script can ship to users undetected.
+
+29. **Wayland startup fallback (`setup_platform`) and legacy migration symlink guards have no tests** (`src/subvoz/app.py:L1032-1037`, `src/subvoz/config.py:L34-38`, `src/subvoz/speech_models.py:L109-116`)
+    - **What this is:** XWayland platform selection (`SUBVOZ_WAYLAND=1` / `QT_QPA_PLATFORM=xcb`) and symlink rejection during one-time migration from `~/.config/mirada` and `~/.local/share/mirada/models`.
+    - **Problem:** Zero tests in `tests/` exercise `setup_platform()`, and neither migration test verifies symlinked legacy directories or files.
+    - **Fix:** Add a unit test for `setup_platform()` (Wayland default, `SUBVOZ_WAYLAND=1`, preset `QT_QPA_PLATFORM`, non-Wayland) and add symlinked legacy dir/file cases to `tests/test_config.py` and `tests/test_speech_models.py`.
+    - **If we skip it:** Regressions in Wayland window pinning or migration symlink safety pass the test suite silently.
+
+30. **`Prompter` and `MainWindow` mix Teleprompter and Interview state in 1,000+ line classes** (`src/subvoz/prompter.py:L61-1177`, `src/subvoz/app.py:L116-1022`)
+    - **What this is:** The two primary UI classes (`Prompter` at 1,122 lines; `MainWindow` at 905 lines), branching on `interview_mode` across rendering, hotkeys, remote handling, file I/O, audio tracking, and settings.
+    - **Problem:** Interleaving both modes inside shared methods directly caused Findings `#20`, `#21`, and `#25` (Teleprompter `sync_to_offset()` running on Interview wheel events, and Interview file open/save diverging from `save_deck()`).
+    - **Fix:** Extract the Interview workspace widget (tabs, `StarCardDialog`, tag matrix bar, deck open/save) from `MainWindow` and isolate Interview HUD state/HTML building into a dedicated helper used by `Prompter`, preserving all public signatures and attributes.
+    - **If we skip it:** Future changes to either mode will continue leaking cross-mode bugs.
+
+31. **Atomic `0600` file-write boilerplate is duplicated three times and leaks `.tmp` files on error** (`src/subvoz/config.py:L50-66`, `src/subvoz/config.py:L200-213`, `src/subvoz/interview.py:L521-535`)
+    - **What this is:** `os.open` / `os.fchmod(0o600)` / `os.fdopen` / `tmp.replace()` logic duplicated across `migrate_legacy_config()`, `save_conf()`, and `save_deck()`.
+    - **Problem:** The copies already drifted: `migrate_legacy_config()` calls `os.chmod(dst, 0o700)` and unlinks `.tmp` on `OSError`, while `save_conf()` and `save_deck()` do neither, leaving stray `.json.tmp` files on write failure.
+    - **Fix:** Consolidate all three copies (plus `save_internal()`) onto one `atomic_write_private()` helper in `src/subvoz/config.py` (deleting ~35 duplicate lines).
+    - **If we skip it:** Security and cleanup fixes must be duplicated in three places.
+
+32. **Unused remote state/commands, no-op `moveEvent`, and unused `load_deck(path=)` parameter** (`src/subvoz/prompter.py:L435-436`, `src/subvoz/remote.py:L20`, `src/subvoz/remote.py:L270`, `src/subvoz/app.py:L909`, `src/subvoz/interview.py:L510`)
+    - **What this is:** Leftover unused widget/API plumbing.
+    - **Problem:** `Prompter.moveEvent()` only calls `super().moveEvent(e)`; `push_state()` emits `"interview_view"` every 500 ms though the phone JS never reads it; `"prev_tab"` and `"next_tab"` are wired through `COMMANDS`, `app.py`, and `prompter.py` with no remote UI button sending them; and `load_deck(path=...)` is never called with a `path` anywhere in `src/` or `tests/`.
+    - **Fix:** Delete `Prompter.moveEvent()`, drop `"interview_view"` from remote state, remove unused `"prev_tab"`/`"next_tab"` remote branches (unless buttons are added), and remove the unused `path` parameter from `load_deck()`.
+    - **If we skip it:** Dead plumbing stays in the remote API and widget surface to read and maintain.
+
 ---
 
 ### Nice to Have
@@ -164,7 +242,31 @@
     - **Fix:** Remove both dead fields and their assignments (along with the 3 `last_heard` assertions in `tests/test_speech.py`).
     - **If we skip it:** Minor unused state stays around to read and maintain.
 
-*(2 smaller Round 1 notes — resolved in `HARDEN-04`: unused legacy constants `HELP`, `SAMPLE`, and `REMOTE_PAGE` had zero internal or packaging callers and were removed; `SettingsDialog` intentionally keeps `self._lang` fixed for the dialog lifetime so all labels, panel hints, and calibration messages stay in one consistent language until OK applies the new language.)*
+33. **`uninstall.sh` deletes downloaded offline speech models without `--purge`** (`uninstall.sh:L5`, `src/subvoz/speech_models.py:L95-97`)
+    - **What this is:** User-space uninstaller script for `~/.local` installs.
+    - **Problem:** `rm -rf "$DATA/subvoz"` deletes both `venv/` and 55–174 MB of downloaded offline speech models in `~/.local/share/subvoz/models/` even without `--purge`, while `--purge` leaves `~/.local/state/subvoz/crash.log` behind.
+    - **Fix:** Remove only `"$DATA/subvoz/venv"` (plus `rmdir "$DATA/subvoz"` if empty) by default, and delete `"$DATA/subvoz/models"` and `"${XDG_STATE_HOME:-$HOME/.local/state}/subvoz"` only under `--purge`.
+    - **If we skip it:** Uninstalling or reinstalling without `--purge` forces re-downloading large speech models.
+
+34. **`Prompter.jump_section()` can scroll past `max_offset()` in tall windows** (`src/subvoz/prompter.py:L672-676`)
+    - **What this is:** Jumping to a `#` section via keys `1`–`9`, `PgUp`/`PgDn`, or the phone remote.
+    - **Problem:** `jump_section()` sets `self.offset = max(0.0, self.section_y[i] - 4)` without clamping to `self.max_offset()`. Verified via offscreen repro: in a 500 px tall floating window, jumping to a short closing section sets `offset = 647.0` > `max_offset = 608.8`, snapping backward on the next tick.
+    - **Fix:** Clamp upper bound: `self.offset = max(0.0, min(self.max_offset(), self.section_y[i] - 4))`.
+    - **If we skip it:** Jumping to a short closing section in a tall window causes a visible backward snap when scrolling resumes.
+
+35. **[Resolved in `HARDEN-05`] `normalize_tags()` does not strip `[` / `]`, breaking tags entered with brackets in `StarCardDialog`** (`src/subvoz/interview.py:L138-148`, `src/subvoz/interview.py:L550-551`)
+    - **What this is:** Tag normalization used by `format_star_card()` for `# Title [tag1, tag2]` headings.
+    - **Problem:** Verified via unit repro: typing `[crisis, ownership]` into `StarCardDialog`'s Tags box produces `# Outage [[crisis, ownership]]`, which `_HEADING_TAGS_RE` fails to parse, yielding `tags = ()` and leaving brackets in the title.
+    - **Fix:** Strip `[` and `]` inside `normalize_tags()` (`str(part).strip(" \t[]").lower()`).
+    - **If we skip it:** STAR stories entered with bracketed tags silently disappear from competency tag filtering.
+
+36. **`SettingsDialog.device` drops an unplugged saved microphone when saving unrelated settings** (`src/subvoz/settings.py:L211-217`)
+    - **What this is:** Microphone dropdown in `SettingsDialog`.
+    - **Problem:** Unlike `screen_box` (`settings.py:L97-102`), `device` falls back to `""` (System default) when the saved `input_device` is absent, erasing the user's saved microphone whenever they tweak another setting while it is unplugged.
+    - **Fix:** Mirror `screen_box`: if `conf["input_device"]` is non-empty and `findData()` returns `-1`, append a `(disconnected)` placeholder item preserving that value.
+    - **If we skip it:** Users must re-select their external microphone every time they change settings while it is unplugged.
+
+*(2 smaller Round 1 notes — resolved in `HARDEN-04`: unused legacy constants `HELP`, `SAMPLE`, and `REMOTE_PAGE` had zero internal or packaging callers and were removed; `SettingsDialog` intentionally keeps `self._lang` fixed for the dialog lifetime so all labels, panel hints, and calibration messages stay in one consistent language until OK applies the new language. 3 smaller Round 4 notes deferred: `float_geometry` allows zero/negative dimensions if hand-edited in `config.json`, `packaging/build-deb.sh` exits silently if git `user.name`/`user.email` is unset outside CI, and pressing `V` in Interview mode while `voice_mode == "volume"` flips `conf["voice"]` without status feedback.)*
 
 ---
 
@@ -173,17 +275,18 @@
 - Live `sherpa-onnx` runtime inference and ONNX model loading (`sherpa_onnx` is not installed in this environment; all `WordTracker` tests use fake recognizers).
 - Live microphone capture, 3-second noise calibration, and switching microphones with different sample rates mid-stream on physical ALSA/PipeWire/JACK audio hardware.
 - Downloading the live GitHub `k2-fsa/sherpa-onnx` release archives over the network to verify remote SHA-256 digests and real archive layouts.
-- Interactive compositor behavior (`WindowStaysOnTopHint`, panel geometry changes, physical multi-monitor hotplug) on real GNOME/KDE/XFCE X11 and Wayland sessions.
+- Interactive compositor behavior (`WindowStaysOnTopHint`, panel geometry changes, physical multi-monitor hotplug, and macOS Cocoa menu-bar layering) on real GNOME/KDE/XFCE X11, Wayland, and macOS sessions.
 - End-to-end Docker builds and container tests for `.deb` and `AppImage` (`packaging/build-deb.sh`, `packaging/build-appimage.sh`, `packaging/test/test-deb.sh`, `packaging/test/test-appimage.sh`) and `shellcheck` (not installed locally in this environment).
+- Historical planning notes in `docs/superpowers/plans/2026-12-01-word-tracking.md`.
 
 ---
 
 ## Design Constraints
 
-- **Base stack (always required):** Python 3.10+ stdlib, `PySide6-Essentials>=6.9`, `numpy>=1.24`, `sounddevice>=0.4.6`. Base Mirada must run, lint, and pass tests without optional extras installed.
-- **Optional Speech stack (Round 2 `SPEECH-01`, user-approved 2026-12-01):** `[project.optional-dependencies] speech = ["sherpa-onnx>=1.12"]` (Apache-2.0, prebuilt `manylinux2014_x86_64` wheels for Python 3.10–3.15, zero transitive Python deps outside `sherpa-onnx-core`). Imported lazily/optionally (`SPEECH_OK = False` fallback); language models are downloaded on demand to `$XDG_DATA_HOME/mirada/models/` (never bundled inside the Python package or git repo).
+- **Base stack (always required):** Python 3.10+ stdlib, `PySide6-Essentials>=6.9`, `numpy>=1.24`, `sounddevice>=0.4.6`. Base Subvoz must run, lint, and pass tests without optional extras installed.
+- **Optional Speech stack (Round 2 `SPEECH-01`, user-approved 2026-12-01):** `[project.optional-dependencies] speech = ["sherpa-onnx>=1.12"]` (Apache-2.0, prebuilt `manylinux2014_x86_64` wheels for Python 3.10–3.15, zero transitive Python deps outside `sherpa-onnx-core`). Imported lazily/optionally (`SPEECH_OK = False` fallback); language models are downloaded on demand to `$XDG_DATA_HOME/subvoz/models/` (never bundled inside the Python package or git repo).
 - Preserve Qt-free purity of `config.py`, `audio.py`, `geometry.py`, `i18n.py`, `aligner.py`, `speech_models.py`, `speech.py`, and `interview.py`.
-- Keep existing `~/.config/mirada/config.json` and `~/.config/mirada/guion.md` files fully backward-compatible on upgrade (`app_mode` defaults to `"teleprompter"`, `voice_mode` defaults to `"volume"`, and `speech_lang` defaults to `"auto"`).
+- Keep existing `~/.config/subvoz/{config.json,guion.md,interview_deck.json}` (and one-time non-destructive migration from `~/.config/mirada` and `~/.local/share/mirada/models`) fully backward-compatible on upgrade (`app_mode` defaults to `"teleprompter"`, `voice_mode` defaults to `"volume"`, and `speech_lang` defaults to `"auto"`).
 - Implement **one milestone per session**, stopping at each milestone boundary after full verification.
 
 ---
@@ -427,3 +530,41 @@
 - [x] Update desktop entry (`data/subvoz.desktop`), AppStream metadata (`data/io.github.liek944.subvoz.metainfo.xml`, `v0.1.0`), `install.sh`, `uninstall.sh`, `packaging/` (`.deb`, AppImage, `gh-releases-zsync|liek944|subvoz|...`, Docker tests), and `.github/workflows/{ci,release}.yml`; remove upstream mobile privacy policy `docs/privacidad-movil.md`.
 - [x] Preserve MIT attribution (`Copyright (c) 2026 Mirada contributors` alongside `Copyright (c) 2026 Subvoz contributors` in `LICENSE`) and update `README.md`, `README.en.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `AGENTS.md`, `SPEC.md`, and `PROGRESS.md`.
 - [x] Verify `ruff check .`, `QT_QPA_PLATFORM=offscreen pytest -v` (`125 passed`), `PYTHONPATH="src" pytest -v` (`80 passed, 3 skipped`), Qt-free 8/8 import check, `node --check` on ES/EN remote JS, `desktop-file-validate data/subvoz.desktop`, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml`, `bash -n` / `sh -n` across scripts, and `uv build` (`subvoz-0.1.0`).
+
+---
+
+## Round 4 — Post-Rebrand Hardening, Performance & Modularity Work Packages
+
+| Priority | ID | Work Package | Findings Covered | Effort | Status | Branch |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **1** | **HARDEN-05** | **Interview Voice Tracking, Navigation & STAR Tag Fixes** | #20, #22, #23, #35 | M | `COMPLETED` | `fix/HARDEN-05-interview-tracking-nav` |
+| **2** | **HARDEN-06** | **Deck Open Validation, Atomic Private Writes & Guard Tests** | #21, #24, #25, #29, #31 | M | `PLANNED` | `fix/HARDEN-06-persistence-safety-tests` |
+| **3** | **HARDEN-07** | **Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup** | #26, #27, #28, #32, #34 | M | `PLANNED` | `fix/HARDEN-07-caching-remote-cleanup` |
+| **4** | **HARDEN-08** | **Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish** | #30, #33, #36 | M | `PLANNED` | `chore/HARDEN-08-modular-ui-and-polish` |
+
+### HARDEN-05: Interview Voice Tracking, Navigation & STAR Tag Fixes
+- [x] Guard `Prompter.wheelEvent()` (`src/subvoz/prompter.py`) when `self.interview_mode` is true so mouse scrolling updates `self._target_offset = self.offset` without calling `sync_to_offset()` / `tracker.seek(-1)` (#20).
+- [x] Track the last displayed `(tab, card)` tuple (`_displayed_pos`) on `Prompter`, ignore out-of-range tab/card indices in `select_tab()` / `select_card()`, and return early in `select_tab_card()` when the clamped `(tab, card)` is unchanged so boundary presses never wipe the timer, scroll offset, or voice beat check-offs (#22).
+- [x] Extract shared `consumed_prefix()` in `src/subvoz/aligner.py` and add consumed-utterance tracking (`_utt_consumed` + single-edit prefix tolerance) to `BeatMatcher.feed_partial()` (`src/subvoz/interview.py`) so ASR prefix revisions (e.g., `"um"` → `"uh"`) never replay already-spoken words onto upcoming beats (#23).
+- [x] Strip `[` and `]` inside `normalize_tags()` (`src/subvoz/interview.py`) so bracketed tags entered in `StarCardDialog` parse cleanly (#35).
+- [x] Add regression tests in `tests/test_interview.py` and `tests/test_gui_smoke.py` and pass all verification gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `128 passed`, `PYTHONPATH="src" pytest -v` `82 passed, 3 skipped`, Qt-free 8/8, `desktop-file-validate`, `appstreamcli validate --no-net`).
+
+### HARDEN-06: Deck Open Validation, Atomic Private Writes & Guard Tests
+- [ ] Validate in `MainWindow.open_file()` (`src/subvoz/app.py`) that `.json` files opened in Interview mode are dicts containing a non-empty `"tabs"` list with at least one dict entry before modifying `self.deck` or `self.deck_path`; otherwise show `file.open_error` (#21).
+- [ ] Guard numeric conversions with `math.isfinite()` in `config.sanitize()` (`src/subvoz/config.py`) and `interview.sanitize_deck()` (`src/subvoz/interview.py`) so `NaN`/`Infinity` fall back to defaults instead of crashing startup (#24).
+- [ ] Extract one shared `atomic_write_private()` helper in `src/subvoz/config.py` (enforcing `0o700` on `config_dir()`, `0o600` on temp files, and `.tmp` cleanup on `OSError`) and reuse it across `migrate_legacy_config()`, `save_conf()`, `save_internal()` (`guion.md`), `save_deck()`, and Interview `save_file()` (`save_deck(..., self.deck_path)`) (#25, #31).
+- [ ] Add unit tests covering `setup_platform()`, symlink rejection in `migrate_legacy_config()` and `migrate_legacy_models()`, non-finite JSON config/deck values, non-deck `.json` open rejection, and first-run `0700`/`0600` autosave permissions (`tests/test_config.py`, `tests/test_speech_models.py`, `tests/test_interview.py`, `tests/test_gui_smoke.py`) (#29).
+- [ ] Verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 8/8, `desktop-file-validate`, `appstreamcli validate --no-net`).
+
+### HARDEN-07: Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup
+- [ ] Cache parsed active-tab cards and current beats inside `Prompter.build_doc()` (`src/subvoz/prompter.py`) so `tick()` and `paintEvent()` do zero `parse_cards()` calls per frame, and parse the deck once per edit in `MainWindow` (`src/subvoz/app.py`) (#26).
+- [ ] Diff rendered list signatures in `src/subvoz/remote.py`'s `<script>` so the 2 s poll only rebuilds `#tabs`, `#tags`, `#cards`, `#beats`, and `#secs` DOM containers when their contents or active indices change (#27).
+- [ ] Add a `node --check` test for ES and EN `remote_page()` `<script>` blocks in `tests/test_remote.py` (skipping only if `node` is missing) so CI catches remote JS syntax errors (#28).
+- [ ] Remove dead `Prompter.moveEvent()`, unused `"interview_view"` remote state key, unused `"prev_tab"`/`"next_tab"` remote command plumbing, and unused `load_deck(path=)` parameter (#32).
+- [ ] Clamp `Prompter.jump_section()` offset to `self.max_offset()` (#34) and add regression tests; verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 8/8, `node --check`, `desktop-file-validate`, `appstreamcli validate --no-net`).
+
+### HARDEN-08: Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish
+- [ ] Extract the Interview workspace widget (tabs, `StarCardDialog`, competency tag filter/jump bar, deck open/save) from `MainWindow` (`src/subvoz/app.py`) and isolate Interview HUD state/HTML rendering from `Prompter` (`src/subvoz/prompter.py`) into focused Qt helper modules while keeping all public attributes and signatures intact (`MainWindow.editor`, `_actions[0]`, `Prompter(conf, text, voice, tracker=None, ...)`) (#30).
+- [ ] Preserve disconnected saved `input_device` values in `SettingsDialog.device` (`src/subvoz/settings.py`) with a localized disconnected label matching `screen_box` (#36).
+- [ ] Update `uninstall.sh` to delete only `"$DATA/subvoz/venv"` (and `rmdir "$DATA/subvoz"` if empty) by default while preserving `~/.local/share/subvoz/models/`, removing `models/` and `~/.local/state/subvoz` only under `--purge` (#33).
+- [ ] Add regression tests for disconnected mic preservation and verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 8/8, `bash -n uninstall.sh`, `desktop-file-validate`, `appstreamcli validate --no-net`).

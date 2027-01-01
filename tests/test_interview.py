@@ -16,6 +16,7 @@ from subvoz.interview import (
     format_star_card,
     is_sample_deck,
     load_deck,
+    normalize_tags,
     parse_beat_line,
     parse_cards,
     parse_star_line,
@@ -192,6 +193,18 @@ def test_format_star_card_and_append_markdown():
     assert len(parse_cards(combined, lang="en")) == 2
 
 
+def test_normalize_tags_strips_brackets_for_star_cards():
+    assert normalize_tags("[crisis, ownership]") == ("crisis", "ownership")
+    assert normalize_tags("[crisis], [ownership], []") == ("crisis", "ownership")
+    assert normalize_tags("crisis [p0], ownership") == ("crisis p0", "ownership")
+
+    md = format_star_card("Outage", "[crisis, ownership]", situation="Spike.", lang="en")
+    cards = parse_cards(md, lang="en")
+    assert len(cards) == 1
+    assert cards[0].title == "Outage"
+    assert cards[0].tags == ("crisis", "ownership")
+
+
 def test_cross_tab_tag_index_and_card_lookup():
     deck = InterviewDeck(
         tabs=[
@@ -320,3 +333,39 @@ def test_beat_matcher_off_script_prefix_skip_and_edge_cases():
     for i in range(1, len(chatter) + 1):
         assert m.feed_partial(" ".join(chatter[:i])) is None
     assert m.feed_partial(" ".join(chatter) + " traffic spike") == 0
+
+
+def test_beat_matcher_prefix_revision_does_not_replay_consumed_tokens():
+    # Revisar una muletilla inicial no debe reproducir palabras ya consumidas sobre el punto siguiente.
+    m = BeatMatcher(
+        (
+            InterviewBeat("S", "The payment latency tripled on Friday afternoon."),
+            InterviewBeat("T", "Reduce payment latency under 200ms with alerts."),
+        )
+    )
+    assert m.feed_partial("um the payment latency tripled") == 0
+    assert m.cursor == 0
+
+    # Sustitución, borrado o inserción de 1 palabra antes del bloque consumido no dispara el punto 1.
+    assert m.feed_partial("uh the payment latency tripled") is None
+    assert m.cursor == 0
+    assert m.feed_partial("the payment latency tripled") is None
+    assert m.cursor == 0
+    assert m.feed_partial("well the payment latency tripled") is None
+    assert m.cursor == 0
+
+    # Solo nuevo contenido posterior avanza al punto 1.
+    assert m.feed_partial("well the payment latency tripled so we reduce under 200ms") == 1
+    assert m.cursor == 1
+
+    # Caso corto con dos palabras compartidas entre puntos consecutivos y endpoint revisado.
+    short_m = BeatMatcher(
+        (
+            InterviewBeat("S", "Database migration started."),
+            InterviewBeat("T", "Database migration verified."),
+        )
+    )
+    assert short_m.feed_partial("um database migration") == 0
+    assert short_m.feed_partial("uh database migration") is None
+    assert short_m.commit_endpoint("uh database migration") is None
+    assert short_m.cursor == 0

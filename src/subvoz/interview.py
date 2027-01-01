@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .aligner import normalize_word, word_similarity
+from .aligner import consumed_prefix, normalize_word, word_similarity
 from .config import interview_deck_file, migrate_legacy_config
 from .i18n import tr
 
@@ -141,7 +141,7 @@ def normalize_tags(raw: str | list[str] | tuple[str, ...]) -> tuple[str, ...]:
     tags: list[str] = []
     seen: set[str] = set()
     for part in parts:
-        tag = str(part).strip().lower()
+        tag = str(part).replace("[", "").replace("]", "").strip().lower()
         if tag and tag not in seen:
             seen.add(tag)
             tags.append(tag)
@@ -234,6 +234,7 @@ class BeatMatcher:
         self.lookahead = max(1, int(lookahead))
         self.cursor = -1
         self._utt_tokens: list[str] = []
+        self._utt_consumed = 0
         self._hits: list[set[int]] = [set() for _ in self.beats]
 
     def _needed_hits(self, idx: int) -> int | None:
@@ -254,13 +255,16 @@ class BeatMatcher:
         limit = min(len(prev), len(tokens))
         while common < limit and prev[common] == tokens[common]:
             common += 1
+        self._utt_consumed = consumed_prefix(prev, self._utt_consumed, tokens)
         self._utt_tokens = tokens
 
         if not self.beats or self.cursor >= len(self.beats) - 1:
             return None
 
+        start = max(common, self._utt_consumed)
         start_cursor = self.cursor
-        for tok in tokens[common:]:
+        for pos in range(start, len(tokens)):
+            tok = tokens[pos]
             if self.cursor >= len(self.beats) - 1:
                 break
             upper = min(len(self.beats), self.cursor + 1 + self.lookahead)
@@ -273,6 +277,7 @@ class BeatMatcher:
                 needed = self._needed_hits(idx)
                 if needed is not None and len(hits) >= needed:
                     self.cursor = idx
+                    self._utt_consumed = pos + 1
                     for h in self._hits:
                         h.clear()
                     break
@@ -281,6 +286,7 @@ class BeatMatcher:
     def reset_utterance(self) -> None:
         """Limpia el prefijo de la locución y aciertos de salto, preservando el punto siguiente."""
         self._utt_tokens = []
+        self._utt_consumed = 0
         next_idx = self.cursor + 1
         for idx, hits in enumerate(self._hits):
             if idx != next_idx:
@@ -296,6 +302,7 @@ class BeatMatcher:
         """Ajusta manualmente el último punto cubierto ([-1, len-1]) y limpia aciertos pendientes."""
         self.cursor = max(-1, min(len(self.beats) - 1, int(beat_index)))
         self._utt_tokens = []
+        self._utt_consumed = 0
         for h in self._hits:
             h.clear()
 
