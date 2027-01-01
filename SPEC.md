@@ -1,8 +1,8 @@
 # Subvoz — Architecture, Audit & Hardening Specification
 **Updated:** 2027-01-01 (Round 1, Round 2, Round 3 & `REBRAND-01` Completed; Round 4 Audit & Hardening Planned; `v0.1.0`)  
-**Baseline Verified:** 137/137 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `88 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` on ES/EN remote `<script>` passing  
+**Baseline Verified:** 141/141 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/subvoz/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `89 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` + DOM diffing test on ES/EN remote `<script>` passing  
 **Prior Releases / Cycles:** Evolved from Mirada (`v0.1.0`–`v0.5.0`, MIT); Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`); Round 2 (`SPEECH-01` `4c7e584`, `SPEECH-02`); upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); Round 3 (`INT-01` `bd383cc`, `INT-02` `4e10ff7`, `INT-03` `bcea55c`); `REBRAND-01` (`8708447`, Subvoz `v0.1.0`); `162293e` (Subvoz dual-mode media refresh)  
-**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05`–`HARDEN-06` COMPLETED; `HARDEN-07` through `HARDEN-08` PLANNED, `2/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
+**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05`–`HARDEN-07` COMPLETED; `HARDEN-08` PLANNED, `3/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
 
 ---
 
@@ -178,19 +178,19 @@
     - **Fix:** Export one `word_index_for_block(words, block_index)` helper in `aligner.py` (used by `Prompter.jump_section` and delegated to by `ScriptAligner.word_index_for_block`), remove `seek_word` from `_configure_audio_tracking()`, and let `open_settings()` call `self.prompter._sync_manual_offset()` (or a public `sync_to_offset()`).
     - **If we skip it:** Sync fixes like #15 must be kept in lockstep across duplicate helpers and direct writes to private widget fields, and `V` needlessly resets the speech stream twice.
 
-26. **Active interview tab is re-parsed up to 40×/s in `Prompter` and 37× per keystroke in `MainWindow`** (`src/subvoz/prompter.py:L775`, `src/subvoz/prompter.py:L1111`, `src/subvoz/app.py:L400-411`, `src/subvoz/app.py:L893-929`)
+26. **[Resolved in `HARDEN-07`] Active interview tab is re-parsed up to 40×/s in `Prompter` and 37× per keystroke in `MainWindow`** (`src/subvoz/prompter.py:L775`, `src/subvoz/prompter.py:L1111`, `src/subvoz/app.py:L400-411`, `src/subvoz/app.py:L893-929`)
     - **What this is:** Markdown card parsing (`parse_cards`) driving the Interview HUD timer/status bar, editor competency tag bar, and remote state sync.
     - **Problem:** Both `Prompter.tick()` and `Prompter.paintEvent()` call `parse_cards()` on every tick (40 full parses/s at `FPS_VOICE = 50 ms`, 8/s even idle at `FPS_IDLE = 250 ms`). Verified via benchmark on an 8-tab (48-card) deck: a single keystroke calls `parse_cards()` **37 times** (`6.66 ms`), and each 500 ms `push_state()` calls it **11 times** (`1.91 ms`).
     - **Fix:** Cache the active tab's parsed cards and current beats inside `Prompter.build_doc()` (reading cached tuples in `tick()` and `paintEvent()`), and parse the deck once per edit inside `MainWindow` instead of re-parsing in every helper.
     - **If we skip it:** Laptop battery drains faster while the Interview HUD sits idle, and editing larger decks becomes sluggish with the phone remote active.
 
-27. **Phone remote clears and rebuilds tab, tag, card, beat, and section DOM lists every 2 seconds** (`src/subvoz/remote.py:L113-143`)
+27. **[Resolved in `HARDEN-07`] Phone remote clears and rebuilds tab, tag, card, beat, and section DOM lists every 2 seconds** (`src/subvoz/remote.py:L113-143`)
     - **What this is:** Embedded mobile web UI polling `/api/state` every 2 seconds (`setInterval(load, 2000)`).
     - **Problem:** Every poll unconditionally runs `innerHTML = ''` on `#tabs`, `#tags`, `#cards`, `#beats`, and `#secs` even when state has not changed, resetting horizontal scroll on mobile `#tabs`/`#tags` bars back to `0` every 2 seconds and dropping taps when a button is destroyed mid-press.
     - **Fix:** Compute compact JSON signatures for each list plus active indices and only rebuild a DOM container when its signature changes.
     - **If we skip it:** Scrolling wide tab/tag strips on a phone jumps back to the start every 2 seconds and card taps can be swallowed mid-interview.
 
-28. **Embedded phone remote JavaScript is not syntax-checked in `pytest` or CI** (`tests/test_remote.py:L127-229`, `.github/workflows/ci.yml:L1-35`)
+28. **[Resolved in `HARDEN-07`] Embedded phone remote JavaScript is not syntax-checked in `pytest` or CI** (`tests/test_remote.py:L127-229`, `.github/workflows/ci.yml:L1-35`)
     - **What this is:** Inline `<script>` inside `_REMOTE_TEMPLATE` in `src/subvoz/remote.py`.
     - **Problem:** `tests/test_remote.py` only asserts HTML substrings, and `.github/workflows/ci.yml` never runs a JS syntax check on `remote_page()`. A JS syntax error passes all 125 tests and CI while breaking the phone remote completely.
     - **Fix:** Add a test in `tests/test_remote.py` extracting `<script>...</script>` from `remote_page("es")` and `remote_page("en")` and running `node --check` (skipping cleanly only if `node` is not installed; `ubuntu-latest` CI has `node`).
@@ -214,7 +214,7 @@
     - **Fix:** Consolidate all three copies (plus `save_internal()`) onto one `atomic_write_private()` helper in `src/subvoz/config.py` (deleting ~35 duplicate lines).
     - **If we skip it:** Security and cleanup fixes must be duplicated in three places.
 
-32. **Unused remote state/commands, no-op `moveEvent`, and unused `load_deck(path=)` parameter** (`src/subvoz/prompter.py:L435-436`, `src/subvoz/remote.py:L20`, `src/subvoz/remote.py:L270`, `src/subvoz/app.py:L909`, `src/subvoz/interview.py:L510`)
+32. **[Resolved in `HARDEN-07`] Unused remote state/commands, no-op `moveEvent`, and unused `load_deck(path=)` parameter** (`src/subvoz/prompter.py:L435-436`, `src/subvoz/remote.py:L20`, `src/subvoz/remote.py:L270`, `src/subvoz/app.py:L909`, `src/subvoz/interview.py:L510`)
     - **What this is:** Leftover unused widget/API plumbing.
     - **Problem:** `Prompter.moveEvent()` only calls `super().moveEvent(e)`; `push_state()` emits `"interview_view"` every 500 ms though the phone JS never reads it; `"prev_tab"` and `"next_tab"` are wired through `COMMANDS`, `app.py`, and `prompter.py` with no remote UI button sending them; and `load_deck(path=...)` is never called with a `path` anywhere in `src/` or `tests/`.
     - **Fix:** Delete `Prompter.moveEvent()`, drop `"interview_view"` from remote state, remove unused `"prev_tab"`/`"next_tab"` remote branches (unless buttons are added), and remove the unused `path` parameter from `load_deck()`.
@@ -248,7 +248,7 @@
     - **Fix:** Remove only `"$DATA/subvoz/venv"` (plus `rmdir "$DATA/subvoz"` if empty) by default, and delete `"$DATA/subvoz/models"` and `"${XDG_STATE_HOME:-$HOME/.local/state}/subvoz"` only under `--purge`.
     - **If we skip it:** Uninstalling or reinstalling without `--purge` forces re-downloading large speech models.
 
-34. **`Prompter.jump_section()` can scroll past `max_offset()` in tall windows** (`src/subvoz/prompter.py:L672-676`)
+34. **[Resolved in `HARDEN-07`] `Prompter.jump_section()` can scroll past `max_offset()` in tall windows** (`src/subvoz/prompter.py:L672-676`)
     - **What this is:** Jumping to a `#` section via keys `1`–`9`, `PgUp`/`PgDn`, or the phone remote.
     - **Problem:** `jump_section()` sets `self.offset = max(0.0, self.section_y[i] - 4)` without clamping to `self.max_offset()`. Verified via offscreen repro: in a 500 px tall floating window, jumping to a short closing section sets `offset = 647.0` > `max_offset = 608.8`, snapping backward on the next tick.
     - **Fix:** Clamp upper bound: `self.offset = max(0.0, min(self.max_offset(), self.section_y[i] - 4))`.
@@ -539,7 +539,7 @@
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **1** | **HARDEN-05** | **Interview Voice Tracking, Navigation & STAR Tag Fixes** | #20, #22, #23, #35 | M | `COMPLETED` | `fix/HARDEN-05-interview-tracking-nav` |
 | **2** | **HARDEN-06** | **Deck Open Validation, Atomic Private Writes & Guard Tests** | #21, #24, #25, #29, #31 | M | `COMPLETED` | `fix/HARDEN-06-persistence-safety-tests` |
-| **3** | **HARDEN-07** | **Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup** | #26, #27, #28, #32, #34 | M | `PLANNED` | `fix/HARDEN-07-caching-remote-cleanup` |
+| **3** | **HARDEN-07** | **Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup** | #26, #27, #28, #32, #34 | M | `COMPLETED` | `fix/HARDEN-07-caching-remote-cleanup` |
 | **4** | **HARDEN-08** | **Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish** | #30, #33, #36 | M | `PLANNED` | `chore/HARDEN-08-modular-ui-and-polish` |
 
 ### HARDEN-05: Interview Voice Tracking, Navigation & STAR Tag Fixes
@@ -557,11 +557,11 @@
 - [x] Verify all gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `137 passed`, `PYTHONPATH="src" pytest -v` `88 passed, 3 skipped`, Qt-free 8/8, `desktop-file-validate`, `appstreamcli validate --no-net`).
 
 ### HARDEN-07: Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup
-- [ ] Cache parsed active-tab cards and current beats inside `Prompter.build_doc()` (`src/subvoz/prompter.py`) so `tick()` and `paintEvent()` do zero `parse_cards()` calls per frame, and parse the deck once per edit in `MainWindow` (`src/subvoz/app.py`) (#26).
-- [ ] Diff rendered list signatures in `src/subvoz/remote.py`'s `<script>` so the 2 s poll only rebuilds `#tabs`, `#tags`, `#cards`, `#beats`, and `#secs` DOM containers when their contents or active indices change (#27).
-- [ ] Add a `node --check` test for ES and EN `remote_page()` `<script>` blocks in `tests/test_remote.py` (skipping only if `node` is missing) so CI catches remote JS syntax errors (#28).
-- [ ] Remove dead `Prompter.moveEvent()`, unused `"interview_view"` remote state key, unused `"prev_tab"`/`"next_tab"` remote command plumbing, and unused `load_deck(path=)` parameter (#32).
-- [ ] Clamp `Prompter.jump_section()` offset to `self.max_offset()` (#34) and add regression tests; verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 8/8, `node --check`, `desktop-file-validate`, `appstreamcli validate --no-net`).
+- [x] Cache parsed active-tab cards and current beats inside `Prompter.build_doc()` (`src/subvoz/prompter.py`) so `tick()` and `paintEvent()` do zero `parse_cards()` calls per frame, and cache per-tab parses in `InterviewTab.parsed_cards()` plus `_all_deck_cards` in `MainWindow` (`src/subvoz/interview.py`, `src/subvoz/app.py`) so each keystroke parses only the edited tab once and idle `push_state()` does zero parses (#26).
+- [x] Diff rendered list signatures in `src/subvoz/remote.py`'s `<script>` so the 2 s poll only rebuilds `#tabs`, `#tags`, `#cards`, `#beats`, and `#secs` DOM containers when their contents or active indices change (#27).
+- [x] Add a `node --check` + runtime DOM-diffing test for ES and EN `remote_page()` `<script>` blocks in `tests/test_remote.py` (skipping only if `node` is missing) so CI catches remote JS syntax errors (#28).
+- [x] Remove dead `Prompter.moveEvent()`, unused `"interview_view"` remote state key, unused `"prev_tab"`/`"next_tab"` remote command plumbing, and unused `load_deck(path=)` parameter (#32).
+- [x] Clamp `Prompter.jump_section()` offset to `self.max_offset()` (#34) and add regression tests; verify all gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `141 passed`, `PYTHONPATH="src" pytest -v` `89 passed, 3 skipped`, Qt-free 8/8, `node --check`, `desktop-file-validate`, `appstreamcli validate --no-net`).
 
 ### HARDEN-08: Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish
 - [ ] Extract the Interview workspace widget (tabs, `StarCardDialog`, competency tag filter/jump bar, deck open/save) from `MainWindow` (`src/subvoz/app.py`) and isolate Interview HUD state/HTML rendering from `Prompter` (`src/subvoz/prompter.py`) into focused Qt helper modules while keeping all public attributes and signatures intact (`MainWindow.editor`, `_actions[0]`, `Prompter(conf, text, voice, tracker=None, ...)`) (#30).

@@ -1,4 +1,7 @@
 import json
+import re
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 
@@ -6,7 +9,7 @@ import pytest
 
 QtCore = pytest.importorskip("PySide6.QtCore")
 
-from subvoz.remote import RemoteBridge, is_lan, pick_lan_ip  # noqa: E402
+from subvoz.remote import RemoteBridge, is_lan, pick_lan_ip, remote_page  # noqa: E402
 
 TOKEN = "t" * 22
 
@@ -129,11 +132,16 @@ def test_interview_remote_commands_and_page(bridge):
     bridge.command.connect(lambda c, i: got.append((c, i)))
     app = QtCore.QCoreApplication.instance() or QtCore.QCoreApplication([])
 
-    for cmd, idx in (("tab", 1), ("card", 2), ("prev_tab", -1), ("next_tab", -1), ("hide", -1)):
+    for cmd, idx in (("tab", 1), ("card", 2), ("hide", -1)):
         suffix = f"&i={idx}" if idx >= 0 else ""
         _req(f"{bridge.base}/api/cmd?t={TOKEN}&c={cmd}{suffix}", "POST")
     app.processEvents()
-    assert got == [("tab", 1), ("card", 2), ("prev_tab", -1), ("next_tab", -1), ("hide", -1)]
+    assert got == [("tab", 1), ("card", 2), ("hide", -1)]
+
+    for dead in ("prev_tab", "next_tab"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _req(f"{bridge.base}/api/cmd?t={TOKEN}&c={dead}", "POST")
+        assert e.value.code == 400
 
     bridge.state.update(
         app_mode="interview",
@@ -172,11 +180,11 @@ def test_interview_int02_remote_commands_tags_beats_and_timer(bridge):
     app.processEvents()
     assert got == [("card_jump", 3), ("beat_next", -1), ("beat_prev", -1), ("timer_reset", -1)]
 
+    assert "interview_view" not in bridge.state
     bridge.state.update(
         app_mode="interview",
         tags=["conflict", "leadership"],
         all_cards=[{"tab": 1, "card": 0, "tab_title": "STAR", "title": "Conflict", "tags": ["conflict"]}],
-        interview_view="stepper",
         active_beat=2,
         beat_count=4,
         timer_elapsed=95,
@@ -227,3 +235,95 @@ def test_interview_int03_remote_beat_checkoff_state_and_page(bridge):
     bridge.lang = "en"
     page_en = _req(f"{bridge.base}/?t={TOKEN}").read().decode()
     assert json.dumps("voice") in page_en
+
+
+def test_remote_page_script_syntax_and_dom_diffing(tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+
+    scripts: dict[str, str] = {}
+    for lang in ("es", "en"):
+        page = remote_page(lang)
+        m = re.search(r"<script>(.*?)</script>", page, re.DOTALL)
+        assert m is not None
+        scripts[lang] = m.group(1)
+        js_path = tmp_path / f"remote_{lang}.js"
+        js_path.write_text(scripts[lang], encoding="utf-8")
+        chk = subprocess.run([node, "--check", str(js_path)], capture_output=True, text=True)
+        assert chk.returncode == 0, f"{lang} JS syntax error: {chk.stderr}"
+
+    harness = """
+const vm = require('vm');
+const fs = require('fs');
+const code = fs.readFileSync(process.argv[2], 'utf8');
+const clears = {tabs: 0, tags: 0, cards: 0, beats: 0, secs: 0};
+function makeEl(id) {
+  let html = '';
+  return {
+    id, value: '', textContent: '', className: '', style: {}, children: [],
+    get innerHTML() { return html; },
+    set innerHTML(v) { html = v; this.children = []; if (id in clears) clears[id]++; },
+    appendChild(child) { this.children.push(child); return child; },
+  };
+}
+const els = {};
+for (const id of ['st', 'tp', 'iv', 'pacing', 'hidebtn', 'tabs', 'tags', 'q', 'beats', 'beatrow', 'cards', 'secs']) {
+  els[id] = makeEl(id);
+}
+const baseIv = {
+  open: true, hidden: false, app_mode: 'interview',
+  tabs: ['Intro', 'STAR'], active_tab: 1,
+  tags: ['conflict', 'leadership'],
+  cards: [{title: 'Story 1', tags: ['conflict']}], active_card: 0,
+  all_cards: [{tab: 1, card: 0, tab_title: 'STAR', title: 'Story 1', tags: ['conflict']}],
+  beats: [{label: 'S', text: 'A'}, {label: 'T', text: 'B'}],
+  beat_count: 2, active_beat: 0, completed_beat: -1, voice_beats: true,
+  timer_elapsed: 10, timer_target: 120, timer_zone: 'ok',
+};
+const states = [
+  baseIv,
+  {...baseIv, timer_elapsed: 12},
+  {...baseIv, timer_elapsed: 14, completed_beat: 0, active_beat: 1},
+  {open: true, paused: false, speed: 45, app_mode: 'teleprompter', sections: ['Intro', 'Body']},
+  {open: true, paused: false, speed: 55, app_mode: 'teleprompter', sections: ['Intro', 'Body']},
+];
+let poll = 0;
+const ctx = {
+  location: {search: '?t=tok'},
+  URLSearchParams,
+  encodeURIComponent,
+  document: {
+    getElementById: (id) => els[id],
+    createElement: (tag) => makeEl(tag),
+  },
+  fetch: async () => ({ok: true, json: async () => states[poll++]}),
+  setInterval: () => 0,
+};
+vm.runInNewContext(code, ctx);
+(async () => {
+  await new Promise((r) => setImmediate(r));
+  const after1 = {...clears};
+  await ctx.load();
+  const after2 = {...clears};
+  const pacing2 = els.pacing.textContent;
+  await ctx.load();
+  const after3 = {...clears};
+  await ctx.load();
+  const after4 = {...clears};
+  await ctx.load();
+  const after5 = {...clears};
+  console.log(JSON.stringify({after1, after2, pacing2, after3, after4, after5}));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+    harness_path = tmp_path / "run_diff.js"
+    harness_path.write_text(harness, encoding="utf-8")
+    run = subprocess.run([node, str(harness_path), str(tmp_path / "remote_en.js")], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    out = json.loads(run.stdout)
+    assert out["after1"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 1, "secs": 0}
+    assert out["after2"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 1, "secs": 0}
+    assert out["pacing2"].startswith("0:12 / 2:00")
+    assert out["after3"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 2, "secs": 0}
+    assert out["after4"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 2, "secs": 1}
+    assert out["after5"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 2, "secs": 1}

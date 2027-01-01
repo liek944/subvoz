@@ -28,6 +28,7 @@ from .i18n import tr
 from .interview import (
     BeatMatcher,
     InterviewBeat,
+    InterviewCard,
     InterviewDeck,
     deck_card_at,
     format_duration,
@@ -87,12 +88,15 @@ class Prompter(QWidget):
         self.completed_beat = -1
         self._timer_start = time.monotonic()
         self._displayed_pos: tuple[int, int] | None = None
+        self._cached_cards: tuple[InterviewCard, ...] = ()
+        self._cached_card: InterviewCard | None = None
+        self._cached_beats: tuple[InterviewBeat, ...] = ()
         if self.deck is not None:
             self.deck.active_tab = int(active_tab)
             self.deck.active_card = int(active_card)
-            self.deck.clamp(conf.get("language", "es"))
+            self._refresh_interview_cache()
         self._tracked_beats: tuple[InterviewBeat, ...] | None = (
-            self.current_card_beats() if self.interview_mode else None
+            self._cached_beats if self.interview_mode else None
         )
         self.sections = [] if self.interview_mode else parse_sections(text, conf.get("language", "es"))
         self.offset = 0.0
@@ -200,11 +204,27 @@ class Prompter(QWidget):
             self.apply_mode()
 
     # ---------- documento ----------
+    def _refresh_interview_cache(self) -> None:
+        if not self.interview_mode or self.deck is None or not self.deck.tabs:
+            self._cached_cards = ()
+            self._cached_card = None
+            self._cached_beats = ()
+            if self.deck is not None:
+                self.deck.active_tab = 0
+                self.deck.active_card = 0
+            return
+        lang = self.conf.get("language", "es")
+        self.deck.active_tab = max(0, min(len(self.deck.tabs) - 1, int(self.deck.active_tab)))
+        cards = self.deck.tabs[self.deck.active_tab].parsed_cards(lang)
+        self.deck.active_card = max(0, min(len(cards) - 1, int(self.deck.active_card))) if cards else 0
+        self._cached_cards = cards
+        self._cached_card = cards[self.deck.active_card] if cards else None
+        self._cached_beats = self._cached_card.beats if self._cached_card is not None else ()
+
     def _build_interview_html(self, accent: str, text_color: str) -> str:
         assert self.deck is not None
-        lang = self.conf.get("language", "es")
         fs = int(self.conf["font_size"])
-        card = self.deck.current_card(lang)
+        card = self._cached_card
         if card is None:
             empty = html.escape(self._t("interview.empty_card"))
             return f'<p style="color:#9a9aa6;font-size:{max(10, int(fs * 0.72))}pt">{empty}</p>'
@@ -305,6 +325,7 @@ class Prompter(QWidget):
         if self.interview_mode:
             self.words = []
             self.sections = []
+            self._refresh_interview_cache()
             self.clamp_beat()
             if self.deck is not None:
                 self._displayed_pos = (self.deck.active_tab, self.deck.active_card)
@@ -435,9 +456,6 @@ class Prompter(QWidget):
             # Qt recalcula el nivel de la ventana al mostrarla: volver a subirla.
             self.apply_mode()
 
-    def moveEvent(self, e):
-        super().moveEvent(e)
-
     def remember_geometry(self):
         if self.conf["mode"] == "floating":
             g = self.geometry()
@@ -524,8 +542,7 @@ class Prompter(QWidget):
     def current_card_beats(self) -> tuple[InterviewBeat, ...]:
         if not self.interview_mode or self.deck is None:
             return ()
-        card = self.deck.current_card(self.conf.get("language", "es"))
-        return card.beats if card is not None else ()
+        return self._cached_beats
 
     def clamp_beat(self) -> None:
         beats = self.current_card_beats()
@@ -598,7 +615,7 @@ class Prompter(QWidget):
             self.deck.active_tab = int(active_tab)
         if active_card is not None:
             self.deck.active_card = int(active_card)
-        self.deck.clamp(self.conf.get("language", "es"))
+        self._refresh_interview_cache()
         self.offset = 0.0
         self._target_offset = 0.0
         self.countdown_end = 0.0
@@ -617,12 +634,15 @@ class Prompter(QWidget):
             return
         lang = self.conf.get("language", "es")
         clamped_tab = max(0, min(len(self.deck.tabs) - 1, int(tab_idx)))
-        cards = self.deck.cards_for(clamped_tab, lang)
+        cards = self.deck.tabs[clamped_tab].parsed_cards(lang)
         clamped_card = max(0, min(len(cards) - 1, int(card_idx))) if cards else 0
         self.deck.active_tab = clamped_tab
         self.deck.active_card = clamped_card
         if self._displayed_pos == (clamped_tab, clamped_card):
             return
+        self._cached_cards = cards
+        self._cached_card = cards[clamped_card] if cards else None
+        self._cached_beats = self._cached_card.beats if self._cached_card is not None else ()
         self.offset = 0.0
         self._target_offset = 0.0
         self.countdown_end = 0.0
@@ -680,7 +700,7 @@ class Prompter(QWidget):
 
     def jump_section(self, i: int):
         if 0 <= i < len(self.section_y):
-            self.offset = max(0.0, self.section_y[i] - 4)
+            self.offset = max(0.0, min(self.max_offset(), self.section_y[i] - 4))
             block_idx = self.sections[i][1] if i < len(self.sections) else 0
             self.sync_to_offset(word_index_for_block(self.words, block_idx))
 
@@ -713,10 +733,6 @@ class Prompter(QWidget):
         if self.interview_mode:
             if cmd == "tab":
                 self.select_tab(i)
-            elif cmd == "prev_tab":
-                self.next_tab(-1)
-            elif cmd == "next_tab":
-                self.next_tab(1)
             elif cmd == "card":
                 self.select_card(i)
             elif cmd == "card_jump":
@@ -1117,13 +1133,11 @@ class Prompter(QWidget):
         f.setPointSize(8)
         p.setFont(f)
         if self.interview_mode and self.deck is not None:
-            lang = c.get("language", "es")
             tab = self.deck.current_tab()
             tab_title = tab.title if tab is not None else ""
-            cards = self.deck.cards_for(self.deck.active_tab, lang)
-            beats: tuple[InterviewBeat, ...] = ()
+            cards = self._cached_cards
+            beats = self._cached_beats
             if cards:
-                beats = cards[self.deck.active_card].beats if 0 <= self.deck.active_card < len(cards) else ()
                 if self.interview_view() == "stepper" and beats:
                     status = self._t(
                         "prompter.status_interview_stepper",

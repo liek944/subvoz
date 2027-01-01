@@ -17,7 +17,7 @@ from .i18n import tr
 
 COMMANDS = {
     "toggle", "next", "prev", "faster", "slower", "fwd", "back", "restart", "section",
-    "tab", "card", "card_jump", "prev_tab", "next_tab", "hide",
+    "tab", "card", "card_jump", "hide",
     "beat_next", "beat_prev", "timer_reset",
 }
 
@@ -69,21 +69,33 @@ button.active{background:#ff7a59;color:#111;font-weight:700}
 <script>
 const T=encodeURIComponent(new URLSearchParams(location.search).get('t')||'');
 let lastState=null,activeTag='';
+const sigs={tabs:'',tags:'',cards:'',beats:'',secs:''};
 function fmt(sec){sec=Math.max(0,sec|0);const m=Math.floor(sec/60),s=sec%60;return m+':'+(s<10?'0':'')+s}
 async function c(cmd,i){try{await fetch('/api/cmd?t='+T+'&c='+cmd+(i!=null?'&i='+i:''),{method:'POST'})}catch(e){}load()}
+function renderTabs(){
+const tabs=(lastState&&lastState.tabs)||[];
+const active=activeTag?-1:(lastState&&lastState.active_tab);
+const sig=JSON.stringify([tabs,active]);
+if(sig===sigs.tabs)return;sigs.tabs=sig;
+const td=document.getElementById('tabs');td.innerHTML='';
+tabs.forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;if(i===active)b.className='active';b.onclick=()=>{activeTag='';c('tab',i)};td.appendChild(b)})}
 function renderTags(){
-const td=document.getElementById('tags');td.innerHTML='';
 const tags=(lastState&&lastState.tags)||[];
 if(activeTag&&tags.indexOf(activeTag)<0)activeTag='';
+const sig=JSON.stringify([tags,activeTag]);
+if(sig===sigs.tags)return;sigs.tags=sig;
+const td=document.getElementById('tags');td.innerHTML='';
 td.style.display=tags.length?'flex':'none';
 tags.forEach(tag=>{const b=document.createElement('button');b.textContent=tag;
 if(tag===activeTag)b.className='active';
-b.onclick=()=>{activeTag=(activeTag===tag?'':tag);renderTags();renderCards()};
+b.onclick=()=>{activeTag=(activeTag===tag?'':tag);renderTabs();renderTags();renderCards()};
 td.appendChild(b)})}
 function renderCards(){
 if(!lastState||lastState.app_mode!=='interview')return;
-const d=document.getElementById('cards');d.innerHTML='';
 const q=(document.getElementById('q').value||'').trim().toLowerCase();
+const sig=JSON.stringify(activeTag?[activeTag,q,lastState.active_tab,lastState.active_card,lastState.all_cards||[]]:['',q,lastState.active_card,lastState.cards||[]]);
+if(sig===sigs.cards)return;sigs.cards=sig;
+const d=document.getElementById('cards');d.innerHTML='';
 let shown=0;
 if(activeTag){
 (lastState.all_cards||[]).forEach((card,flatIdx)=>{
@@ -127,19 +139,21 @@ const vTxt=s.voice_beats?(' · '+$st_voice_beats):'';
 pc.textContent=tTxt+bTxt+vTxt;
 const z=(s.timer_zone==='over'||s.timer_zone==='warn')?s.timer_zone:'ok';
 pc.className='pacing '+z;
-const bd=document.getElementById('beats');bd.innerHTML='';
 const beats=s.beats||[];
+const bSig=JSON.stringify([beats,doneBeat,s.active_beat||0]);
+if(bSig!==sigs.beats){sigs.beats=bSig;const bd=document.getElementById('beats');bd.innerHTML='';
 bd.style.display=beats.length?'flex':'none';
-beats.forEach((beat,i)=>{const sp=document.createElement('span');const done=i<=doneBeat;const lbl=beat.label||String(i+1);sp.className='beat'+(done?' done':(i===(s.active_beat||0)?' active':''));sp.textContent=(done?'✓ ':'')+lbl;bd.appendChild(sp)});
+beats.forEach((beat,i)=>{const sp=document.createElement('span');const done=i<=doneBeat;const lbl=beat.label||String(i+1);sp.className='beat'+(done?' done':(i===(s.active_beat||0)?' active':''));sp.textContent=(done?'✓ ':'')+lbl;bd.appendChild(sp)})}
 document.getElementById('beatrow').style.display=(s.beat_count>0)?'flex':'none';
-const td=document.getElementById('tabs');td.innerHTML='';
-(s.tabs||[]).forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;if(i===s.active_tab&&!activeTag)b.className='active';b.onclick=()=>{activeTag='';c('tab',i)};td.appendChild(b)});
 renderTags();
+renderTabs();
 renderCards();
 }else{
 document.getElementById('st').textContent=(s.open?(s.paused?$st_paused:$st_running):$st_closed)+$st_speed+s.speed;
-const d=document.getElementById('secs');d.innerHTML='';
-(s.sections||[]).forEach((n,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+n;b.onclick=()=>c('section',i);d.appendChild(b)})}}catch(e){document.getElementById('st').textContent=$st_disconnected}}
+const secs=s.sections||[];
+const sSig=JSON.stringify(secs);
+if(sSig!==sigs.secs){sigs.secs=sSig;const d=document.getElementById('secs');d.innerHTML='';
+secs.forEach((n,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+n;b.onclick=()=>c('section',i);d.appendChild(b)})}}}catch(e){document.getElementById('st').textContent=$st_disconnected}}
 load();setInterval(load,2000);
 </script></body></html>""")
 
@@ -267,7 +281,6 @@ class RemoteBridge(QObject):
             "active_card": 0,
             "tags": [],
             "all_cards": [],
-            "interview_view": "card",
             "active_beat": 0,
             "completed_beat": -1,
             "beat_count": 0,

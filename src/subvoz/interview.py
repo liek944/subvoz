@@ -83,6 +83,15 @@ class TagMatch:
 class InterviewTab:
     title: str
     content: str = ""
+    _cache_key: tuple[str, str] | None = field(default=None, init=False, repr=False, compare=False)
+    _cache_cards: tuple[InterviewCard, ...] = field(default=(), init=False, repr=False, compare=False)
+
+    def parsed_cards(self, lang: str = "es") -> tuple[InterviewCard, ...]:
+        key = (self.content, lang)
+        if self._cache_key != key:
+            self._cache_cards = tuple(parse_cards(self.content, lang))
+            self._cache_key = key
+        return self._cache_cards
 
 
 @dataclass
@@ -97,14 +106,14 @@ class InterviewDeck:
             self.active_card = 0
             return self
         self.active_tab = max(0, min(len(self.tabs) - 1, int(self.active_tab)))
-        cards = self.cards_for(self.active_tab, lang)
+        cards = self.tabs[self.active_tab].parsed_cards(lang)
         self.active_card = max(0, min(len(cards) - 1, int(self.active_card))) if cards else 0
         return self
 
     def cards_for(self, tab_index: int, lang: str = "es") -> list[InterviewCard]:
         if not (0 <= tab_index < len(self.tabs)):
             return []
-        return parse_cards(self.tabs[tab_index].content, lang)
+        return list(self.tabs[tab_index].parsed_cards(lang))
 
     def current_tab(self) -> InterviewTab | None:
         if not self.tabs:
@@ -113,14 +122,16 @@ class InterviewDeck:
         return self.tabs[idx]
 
     def current_card(self, lang: str = "es") -> InterviewCard | None:
-        cards = self.cards_for(self.active_tab, lang)
+        if not (0 <= self.active_tab < len(self.tabs)):
+            return None
+        cards = self.tabs[self.active_tab].parsed_cards(lang)
         if not cards:
             return None
         idx = max(0, min(len(cards) - 1, int(self.active_card)))
         return cards[idx]
 
     def total_cards(self, lang: str = "es") -> int:
-        return sum(len(parse_cards(tab.content, lang)) for tab in self.tabs)
+        return sum(len(tab.parsed_cards(lang)) for tab in self.tabs)
 
 
 def parse_star_line(line: str) -> tuple[str, str] | None:
@@ -513,12 +524,10 @@ def sanitize_deck(raw: object, lang: str = "es") -> InterviewDeck:
     return InterviewDeck(tabs=tabs, active_tab=active_tab, active_card=active_card).clamp(lang)
 
 
-def load_deck(lang: str = "es", path: Path | None = None) -> InterviewDeck:
-    if path is None:
-        migrate_legacy_config()
-    target = path or interview_deck_file()
+def load_deck(lang: str = "es") -> InterviewDeck:
+    migrate_legacy_config()
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
+        raw = json.loads(interview_deck_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return sample_deck(lang)
     return sanitize_deck(raw, lang)
@@ -563,7 +572,7 @@ def all_deck_cards(deck: InterviewDeck, lang: str = "es") -> list[TagMatch]:
     """Lista ordenada de todas las tarjetas del mazo a través de todas las pestañas."""
     out: list[TagMatch] = []
     for ti, tab in enumerate(deck.tabs):
-        for ci, card in enumerate(parse_cards(tab.content, lang)):
+        for ci, card in enumerate(tab.parsed_cards(lang)):
             out.append(
                 TagMatch(
                     tab_index=ti,

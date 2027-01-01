@@ -2232,3 +2232,111 @@ def test_setup_platform_wayland_fallback(monkeypatch):
     monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
     setup_platform()
     assert "QT_QPA_PLATFORM" not in os.environ
+
+
+def test_interview_parse_caching_in_prompter_and_mainwindow(qapp, tmp_path, monkeypatch):
+    from subvoz import app as app_mod
+    from subvoz import interview as iv_mod
+    from subvoz.interview import InterviewDeck, InterviewTab
+    from subvoz.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert "moveEvent" not in Prompter.__dict__
+
+    w = app_mod.MainWindow()
+    w.conf.update(language="en", app_mode="interview", remote=True, remote_port=0, voice=False)
+    w.apply_app_mode()
+    w.apply_remote()
+    w.deck = InterviewDeck(
+        tabs=[
+            InterviewTab(
+                f"Tab {t}",
+                "\n\n".join(
+                    f"# Card {t}-{c} [tag{t}, shared]\nS: Situation {t}-{c}.\nR: Result {t}-{c}."
+                    for c in range(6)
+                ),
+            )
+            for t in range(8)
+        ],
+        active_tab=0,
+        active_card=0,
+    )
+    w._rebuild_deck_tabs()
+    w.start_prompter()
+    p = w.prompter
+    assert p is not None and p.interview_mode is True
+    assert "interview_view" not in w.remote.state
+
+    calls = 0
+    orig_parse = iv_mod.parse_cards
+
+    def counting_parse(content: str, lang: str = "es"):
+        nonlocal calls
+        calls += 1
+        return orig_parse(content, lang)
+
+    monkeypatch.setattr(iv_mod, "parse_cards", counting_parse)
+
+    # En reposo: tick(), paintEvent() (grab) y push_state() hacen 0 parseos.
+    for _ in range(10):
+        p.tick()
+    for _ in range(3):
+        assert not p.grab().isNull()
+    for _ in range(5):
+        w.push_state()
+    assert calls == 0
+
+    # Editar una pestaña parsea exactamente esa pestaña una sola vez (antes 37).
+    edited = w._tab_editors[0].toPlainText().replace("Card 0-0", "Edited 0-0")
+    w._tab_editors[0].setPlainText(edited)
+    assert calls == 1
+    assert "Edited 0-0" in p.doc.toPlainText()
+    assert w.remote.state["cards"][0]["title"] == "Edited 0-0"
+
+    # Fotogramas y envíos remotos posteriores vuelven a hacer 0 parseos.
+    p.tick()
+    assert not p.grab().isNull()
+    w.push_state()
+    assert calls == 1
+
+    w.conf["remote"] = False
+    w.stop_prompter()
+    w.close()
+    qapp.processEvents()
+
+
+def test_jump_section_clamps_to_max_offset_in_tall_window(qapp, tmp_path, monkeypatch):
+    import time
+
+    from subvoz.audio import VoiceMeter
+    from subvoz.config import load_conf
+    from subvoz.prompter import Prompter
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf.update(
+        mode="floating",
+        float_geometry=[50, 50, 620, 500],
+        voice=False,
+        countdown=0,
+        speed=45,
+        font_size=24,
+    )
+    script = (
+        "# Opening\n"
+        + ("Long paragraph to push the closing heading well past the viewport.\n" * 18)
+        + "# Closing\nShort final line."
+    )
+    p = Prompter(conf, script, VoiceMeter())
+    assert len(p.section_y) == 2
+    assert p.section_y[1] - 4 > p.max_offset()
+
+    p.jump_section(1)
+    assert p.offset == pytest.approx(p.max_offset())
+    before = p.offset
+    p._last = time.monotonic() - 0.1
+    p.tick()
+    assert p.offset == pytest.approx(before)
+
+    p.close()
+    qapp.processEvents()

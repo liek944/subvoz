@@ -426,3 +426,50 @@ def test_save_deck_tightens_config_dir_and_cleans_tmp_on_error(tmp_path, monkeyp
         save_deck(InterviewDeck(tabs=[InterviewTab("New", "# X")]))
     assert not target.with_name("interview_deck.json.tmp").exists()
     assert target.read_text(encoding="utf-8") == orig
+
+
+def test_tab_parse_caching_and_load_deck_signature(monkeypatch):
+    import inspect
+
+    from subvoz import interview as iv_mod
+
+    assert list(inspect.signature(load_deck).parameters) == ["lang"]
+
+    calls = 0
+    orig_parse = iv_mod.parse_cards
+
+    def counting_parse(content: str, lang: str = "es"):
+        nonlocal calls
+        calls += 1
+        return orig_parse(content, lang)
+
+    monkeypatch.setattr(iv_mod, "parse_cards", counting_parse)
+
+    deck = InterviewDeck(
+        tabs=[
+            InterviewTab("Intro", "# Pitch [intro]\n- Hello\n"),
+            InterviewTab("STAR", "# Story [conflict]\nS: A\nR: B\n"),
+        ]
+    )
+    assert deck.total_cards("en") == 2
+    assert calls == 2
+
+    # Consultas repetidas sobre el mismo contenido e idioma no vuelven a parsear.
+    assert len(deck.cards_for(0, "en")) == 1
+    assert deck.current_card("en").title == "Pitch"
+    assert len(all_deck_cards(deck, "en")) == 2
+    assert list(deck_tag_index(deck, "en").keys()) == ["conflict", "intro"]
+    assert deck_remote_state(deck, "en")["beat_count"] == 1
+    assert calls == 2
+
+    # Editar una pestaña invalida solo esa pestaña; cambiar idioma reparsea solo al consultarse.
+    deck.tabs[0].content = "# Updated [intro]\n- New\n"
+    assert deck.total_cards("en") == 2
+    assert calls == 3
+    assert deck.current_card("en").title == "Updated"
+    assert calls == 3
+
+    deck.tabs[0].content = "#\n- Default title\n"
+    assert deck.current_card("en").title == "Card 1"
+    assert deck.current_card("es").title == "Tarjeta 1"
+    assert calls == 5

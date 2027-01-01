@@ -54,7 +54,6 @@ from .interview import (
     all_deck_cards,
     append_card_markdown,
     deck_remote_state,
-    deck_tag_index,
     format_star_card,
     is_sample_deck,
     load_deck,
@@ -187,6 +186,7 @@ class MainWindow(QMainWindow):
         tag_bar_row.addWidget(self.tag_cards_box, 1)
         tag_bar_row.addWidget(self.btn_jump_tag_card)
         iv_layout.addLayout(tag_bar_row)
+        self._all_deck_cards: list[TagMatch] = []
         self._tag_index: dict[str, list[TagMatch]] = {}
 
         self.deck_tabs = QTabWidget()
@@ -296,7 +296,12 @@ class MainWindow(QMainWindow):
 
     def _refresh_tag_matrix(self) -> None:
         prev_tag = self.tag_box.currentData() if self.tag_box.count() else ""
-        self._tag_index = deck_tag_index(self.deck, self._lang())
+        self._all_deck_cards = all_deck_cards(self.deck, self._lang())
+        buckets: dict[str, list[TagMatch]] = {}
+        for match in self._all_deck_cards:
+            for tag in match.tags:
+                buckets.setdefault(tag, []).append(match)
+        self._tag_index = dict(sorted(buckets.items()))
         self.tag_box.blockSignals(True)
         try:
             self.tag_box.clear()
@@ -314,7 +319,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_tag_cards(self, *_args) -> None:
         tag = self.tag_box.currentData() or ""
-        matches = self._tag_index.get(tag, []) if tag else all_deck_cards(self.deck, self._lang())
+        matches = self._tag_index.get(tag, []) if tag else self._all_deck_cards
         self.tag_cards_box.blockSignals(True)
         try:
             self.tag_cards_box.clear()
@@ -884,7 +889,7 @@ class MainWindow(QMainWindow):
             if self._app_mode() == "interview":
                 open_cmds = (
                     "toggle", "restart", "tab", "card", "card_jump",
-                    "prev_tab", "next_tab", "hide", "beat_next", "beat_prev", "timer_reset",
+                    "hide", "beat_next", "beat_prev", "timer_reset",
                 )
                 if cmd in open_cmds:
                     self.start_prompter()
@@ -915,7 +920,6 @@ class MainWindow(QMainWindow):
             "active_card": 0,
             "tags": [],
             "all_cards": [],
-            "interview_view": self.conf.get("interview_view", "card"),
             "active_beat": 0,
             "completed_beat": -1,
             "beat_count": 0,
