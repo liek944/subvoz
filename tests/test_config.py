@@ -208,3 +208,111 @@ def test_migrate_legacy_config_once_non_destructive(tmp_path, monkeypatch):
     (legacy / "config.json").write_text(json.dumps({"speed": 50}), encoding="utf-8")
     assert config.migrate_legacy_config() is False
     assert config.load_conf()["speed"] == 123
+
+
+def test_sanitize_and_load_reject_non_finite_numbers(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        conf = sanitize(
+            {
+                "speed": bad,
+                "interview_target_sec": bad,
+                "float_geometry": [bad, 0, 100, 100],
+            }
+        )
+        assert conf["speed"] == DEFAULTS["speed"]
+        assert conf["interview_target_sec"] == DEFAULTS["interview_target_sec"]
+        assert conf["float_geometry"] == DEFAULTS["float_geometry"]
+
+    # Enteros gigantes no fallan con OverflowError en math.isfinite() y se recortan al máximo.
+    assert sanitize({"speed": 10**400})["speed"] == config.RANGES["speed"][1]
+
+    cfg_dir = tmp_path / "subvoz"
+    cfg_dir.mkdir()
+    (cfg_dir / "config.json").write_text(
+        '{"speed": NaN, "font_size": 32, "float_geometry": [Infinity, 0, 100, 100]}',
+        encoding="utf-8",
+    )
+    loaded = config.load_conf()
+    assert loaded["speed"] == DEFAULTS["speed"]
+    assert loaded["float_geometry"] == DEFAULTS["float_geometry"]
+    assert loaded["font_size"] == 32
+
+
+def test_atomic_write_private_permissions_and_cleanup(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import pytest
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    cfg_dir = config.config_dir()
+    cfg_dir.mkdir(mode=0o755)
+    cfg_dir.chmod(0o755)
+
+    target = config.config_file()
+    config.atomic_write_private(target, '{"speed": 60}')
+    assert stat.S_IMODE(cfg_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert not target.with_name("config.json.tmp").exists()
+
+    # Fuera de config_dir(), mantiene permisos del directorio externo y escribe archivo en 0600.
+    ext_dir = tmp_path / "exports"
+    ext_dir.mkdir(mode=0o755)
+    ext_dir.chmod(0o755)
+    ext_file = ext_dir / "out.json"
+    config.atomic_write_private(ext_file, "{}")
+    assert stat.S_IMODE(ext_dir.stat().st_mode) == 0o755
+    assert stat.S_IMODE(ext_file.stat().st_mode) == 0o600
+
+    # Si falla replace(), limpia el .tmp y preserva el archivo previo intacto.
+    def fail_replace(self, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError):
+        config.atomic_write_private(target, '{"speed": 99}')
+    assert not target.with_name("config.json.tmp").exists()
+    assert target.read_text(encoding="utf-8") == '{"speed": 60}'
+
+
+def test_migrate_legacy_config_rejects_symlinks(tmp_path, monkeypatch):
+    # 1. Directorio legado enlazado simbólicamente se rechaza por completo.
+    xdg1 = tmp_path / "case1"
+    xdg1.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg1))
+    real_dir = tmp_path / "real_mirada"
+    real_dir.mkdir()
+    (real_dir / "config.json").write_text('{"speed": 77}', encoding="utf-8")
+    (xdg1 / "mirada").symlink_to(real_dir)
+    assert config.migrate_legacy_config() is False
+    assert not (xdg1 / "subvoz").exists()
+
+    # 2. Enlace simbólico individual se ignora mientras los archivos regulares sí se copian.
+    xdg2 = tmp_path / "case2"
+    (xdg2 / "mirada").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg2))
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"speed": 99}', encoding="utf-8")
+    (xdg2 / "mirada" / "config.json").symlink_to(secret)
+    (xdg2 / "mirada" / "guion.md").write_text("# Regular\nOK", encoding="utf-8")
+    assert config.migrate_legacy_config() is True
+    assert not (xdg2 / "subvoz" / "config.json").exists()
+    assert (xdg2 / "subvoz" / "guion.md").read_text(encoding="utf-8") == "# Regular\nOK"
+    assert stat.S_IMODE((xdg2 / "subvoz").stat().st_mode) == 0o700
+    assert stat.S_IMODE((xdg2 / "subvoz" / "guion.md").stat().st_mode) == 0o600
+
+    # 3. Directorio legado que solo contiene enlaces simbólicos no crea subvoz/.
+    xdg3 = tmp_path / "case3"
+    (xdg3 / "mirada").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg3))
+    (xdg3 / "mirada" / "config.json").symlink_to(secret)
+    assert config.migrate_legacy_config() is False
+    assert not (xdg3 / "subvoz").exists()
+
+    # 4. Enlace roto en destino ~/.config/subvoz se omite sin fallar.
+    xdg4 = tmp_path / "case4"
+    (xdg4 / "mirada").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg4))
+    (xdg4 / "mirada" / "config.json").write_text('{"speed": 77}', encoding="utf-8")
+    (xdg4 / "subvoz").symlink_to(tmp_path / "does_not_exist")
+    assert config.migrate_legacy_config() is False

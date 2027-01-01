@@ -1,8 +1,8 @@
 # Subvoz — Architecture, Audit & Hardening Specification
 **Updated:** 2027-01-01 (Round 1, Round 2, Round 3 & `REBRAND-01` Completed; Round 4 Audit & Hardening Planned; `v0.1.0`)  
-**Baseline Verified:** 128/128 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/subvoz/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `82 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` on ES/EN remote `<script>` passing  
+**Baseline Verified:** 137/137 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/mirada/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `88 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` on ES/EN remote `<script>` passing  
 **Prior Releases / Cycles:** Evolved from Mirada (`v0.1.0`–`v0.5.0`, MIT); Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`); Round 2 (`SPEECH-01` `4c7e584`, `SPEECH-02`); upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); Round 3 (`INT-01` `bd383cc`, `INT-02` `4e10ff7`, `INT-03` `bcea55c`); `REBRAND-01` (`8708447`, Subvoz `v0.1.0`); `162293e` (Subvoz dual-mode media refresh)  
-**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05` COMPLETED; `HARDEN-06` through `HARDEN-08` PLANNED, `1/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
+**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05`–`HARDEN-06` COMPLETED; `HARDEN-07` through `HARDEN-08` PLANNED, `2/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
 
 ---
 
@@ -20,7 +20,7 @@
 
 | Module / Path | Qt-Free | Responsibility & Key Contracts |
 | :--- | :---: | :--- |
-| `src/subvoz/config.py` | Yes | XDG paths (`~/.config/subvoz/{config.json,guion.md,interview_deck.json}`), one-time non-destructive `migrate_legacy_config()` from `~/.config/mirada`, `DEFAULTS`, `RANGES`, `sanitize()`, atomic `save_conf()`, `load_conf()`, `parse_sections()`, `reading_minutes()`. |
+| `src/subvoz/config.py` | Yes | XDG paths (`~/.config/subvoz/{config.json,guion.md,interview_deck.json}`), shared `atomic_write_private()` (`0700`/`0600`), one-time non-destructive `migrate_legacy_config()` from `~/.config/mirada`, `DEFAULTS`, `RANGES`, `is_finite_number()`, `sanitize()`, atomic `save_conf()`, `load_conf()`, `parse_sections()`, `reading_minutes()`. |
 | `src/subvoz/i18n.py` | Yes | Bilingual Spanish/English catalog (`LANGUAGES`, `LANG_CODES`, `TEXTS`, `tr()`). |
 | `src/subvoz/geometry.py` | Yes | Pure screen math (`top_panel_height()`, `notch_rect()`, `intersection_area()`, `fit_floating()`, `CAMERA_PRESETS`) on `(x, y, w, h)` tuples. |
 | `src/subvoz/audio.py` | Yes | Optional `numpy` + `sounddevice` import (`AUDIO_OK` fallback), `threshold_for()`, `sensitivity_for_threshold()`, P90 `calibrate()`, `rms_to_level()`, and `VoiceMeter` (PortAudio callback thread with optional lock-free non-blocking audio sink). |
@@ -102,7 +102,7 @@
     - **Fix:** In `Prompter.wheelEvent()`, when `self.interview_mode` is true, update only `self._target_offset = self.offset` (matching `keyPressEvent` Up/Down and remote `fwd`/`back`) without calling `sync_to_offset()`. Add a regression test in `tests/test_gui_smoke.py`.
     - **If we skip it:** Scrolling a tall interview card with the mouse wheel silently breaks offline voice beat tracking for the remainder of the answer.
 
-21. **Opening a non-deck `.json` file in Interview mode wipes the user's saved deck** (`src/subvoz/app.py:L612-625`)
+21. **[Resolved in `HARDEN-06`] Opening a non-deck `.json` file in Interview mode wipes the user's saved deck** (`src/subvoz/app.py:L612-625`)
     - **What this is:** `MainWindow.open_file()` loading `.json` deck files in Interview mode.
     - **Problem:** Any valid JSON file lacking a `"tabs"` list (e.g., `config.json` or `package.json`) passes `json.loads()` and is passed directly to `sanitize_deck()`, which falls back to `sample_deck()`, replaces `self.deck`, sets `self._deck_dirty = True`, and binds `self.deck_path = path`. Verified via offscreen repro: 5 s autosave then overwrites `~/.config/subvoz/interview_deck.json` with `sample_deck()`, destroying the user's real notes, and `Ctrl+S` overwrites the opened foreign JSON file.
     - **Fix:** Validate that `raw` is a `dict` with a non-empty `"tabs"` list containing at least one `dict` entry before mutating `self.deck` or `self.deck_path`; otherwise surface the localized `file.open_error` warning and return.
@@ -120,13 +120,13 @@
     - **Fix:** Track `_utt_consumed` in `BeatMatcher` (advancing it when `cursor` advances, tolerating a single-edit prefix revision just like `ScriptAligner._consumed_prefix`) and scan only `tokens[max(common, self._utt_consumed):]`. Add regression tests in `tests/test_interview.py`.
     - **If we skip it:** Routine streaming ASR corrections prematurely check off upcoming STAR beats before they are spoken.
 
-24. **Non-finite JSON numbers (`NaN` / `Infinity`) crash startup in `sanitize()` and `sanitize_deck()`** (`src/subvoz/config.py:L157-167`, `src/subvoz/config.py:L191-197`, `src/subvoz/interview.py:L503-518`)
+24. **[Resolved in `HARDEN-06`] Non-finite JSON numbers (`NaN` / `Infinity`) crash startup in `sanitize()` and `sanitize_deck()`** (`src/subvoz/config.py:L157-167`, `src/subvoz/config.py:L191-197`, `src/subvoz/interview.py:L503-518`)
     - **What this is:** Numeric validation in `config.sanitize()` and `interview.sanitize_deck()`.
     - **Problem:** Python's `json.loads()` accepts non-standard `NaN` and `Infinity`, and `sanitize()` / `sanitize_deck()` run `int(val)` on any `int | float` outside `load_conf()`'s and `load_deck()`'s `try/except`. Verified via repro: `{"speed": NaN}` raises `ValueError`, `{"speed": Infinity}` and `{"float_geometry": [Infinity, 0, 100, 100]}` raise `OverflowError`, and `{"active_tab": NaN, ...}` crashes `sanitize_deck()`.
     - **Fix:** Guard every `int | float` conversion with `math.isfinite(val)` in `config.sanitize()` and `interview.sanitize_deck()` (and/or pass `parse_constant` to `json.loads`). Add unit tests in `tests/test_config.py` and `tests/test_interview.py`.
     - **If we skip it:** A corrupted `config.json` or `interview_deck.json` containing `NaN` or `Infinity` prevents Subvoz from launching.
 
-25. **First-run autosave creates `~/.config/subvoz` at `0755` and writes `guion.md` / exported decks at `0644`** (`src/subvoz/app.py:L576-586`, `src/subvoz/app.py:L656-669`, `src/subvoz/config.py:L200-213`)
+25. **[Resolved in `HARDEN-06`] First-run autosave creates `~/.config/subvoz` at `0755` and writes `guion.md` / exported decks at `0644`** (`src/subvoz/app.py:L576-586`, `src/subvoz/app.py:L656-669`, `src/subvoz/config.py:L200-213`)
     - **What this is:** Persistence permissions and atomicity for `guion.md`, `config.json`, and exported interview decks.
     - **Problem:** Verified via repro under default umask `022`: if `MainWindow.save_internal()` autosaves `guion.md` on a fresh install before `save_conf()` runs, `path.parent.mkdir(parents=True, exist_ok=True)` creates `~/.config/subvoz` at `0o755` and writes `guion.md` at `0o644`, and `save_conf()` never tightens an existing directory's mode. Separately, `MainWindow.save_file()` in Interview mode calls `self.deck_path.write_text(...)` directly (non-atomic, `0o644`) instead of reusing `save_deck(deck, self.deck_path)`.
     - **Fix:** Add one shared `atomic_write_private()` helper in `src/subvoz/config.py` that ensures `0o700` on `config_dir()`, writes temp files with `0o600`, unlinks `.tmp` on write failure, and replaces atomically; use it across `save_conf()`, `migrate_legacy_config()`, `save_internal()`, and `save_deck()`, and call `save_deck(..., self.deck_path)` in `save_file()`.
@@ -196,7 +196,7 @@
     - **Fix:** Add a test in `tests/test_remote.py` extracting `<script>...</script>` from `remote_page("es")` and `remote_page("en")` and running `node --check` (skipping cleanly only if `node` is not installed; `ubuntu-latest` CI has `node`).
     - **If we skip it:** Any typo in the embedded remote script can ship to users undetected.
 
-29. **Wayland startup fallback (`setup_platform`) and legacy migration symlink guards have no tests** (`src/subvoz/app.py:L1032-1037`, `src/subvoz/config.py:L34-38`, `src/subvoz/speech_models.py:L109-116`)
+29. **[Resolved in `HARDEN-06`] Wayland startup fallback (`setup_platform`) and legacy migration symlink guards have no tests** (`src/subvoz/app.py:L1032-1037`, `src/subvoz/config.py:L34-38`, `src/subvoz/speech_models.py:L109-116`)
     - **What this is:** XWayland platform selection (`SUBVOZ_WAYLAND=1` / `QT_QPA_PLATFORM=xcb`) and symlink rejection during one-time migration from `~/.config/mirada` and `~/.local/share/mirada/models`.
     - **Problem:** Zero tests in `tests/` exercise `setup_platform()`, and neither migration test verifies symlinked legacy directories or files.
     - **Fix:** Add a unit test for `setup_platform()` (Wayland default, `SUBVOZ_WAYLAND=1`, preset `QT_QPA_PLATFORM`, non-Wayland) and add symlinked legacy dir/file cases to `tests/test_config.py` and `tests/test_speech_models.py`.
@@ -208,7 +208,7 @@
     - **Fix:** Extract the Interview workspace widget (tabs, `StarCardDialog`, tag matrix bar, deck open/save) from `MainWindow` and isolate Interview HUD state/HTML building into a dedicated helper used by `Prompter`, preserving all public signatures and attributes.
     - **If we skip it:** Future changes to either mode will continue leaking cross-mode bugs.
 
-31. **Atomic `0600` file-write boilerplate is duplicated three times and leaks `.tmp` files on error** (`src/subvoz/config.py:L50-66`, `src/subvoz/config.py:L200-213`, `src/subvoz/interview.py:L521-535`)
+31. **[Resolved in `HARDEN-06`] Atomic `0600` file-write boilerplate is duplicated three times and leaks `.tmp` files on error** (`src/subvoz/config.py:L50-66`, `src/subvoz/config.py:L200-213`, `src/subvoz/interview.py:L521-535`)
     - **What this is:** `os.open` / `os.fchmod(0o600)` / `os.fdopen` / `tmp.replace()` logic duplicated across `migrate_legacy_config()`, `save_conf()`, and `save_deck()`.
     - **Problem:** The copies already drifted: `migrate_legacy_config()` calls `os.chmod(dst, 0o700)` and unlinks `.tmp` on `OSError`, while `save_conf()` and `save_deck()` do neither, leaving stray `.json.tmp` files on write failure.
     - **Fix:** Consolidate all three copies (plus `save_internal()`) onto one `atomic_write_private()` helper in `src/subvoz/config.py` (deleting ~35 duplicate lines).
@@ -538,7 +538,7 @@
 | Priority | ID | Work Package | Findings Covered | Effort | Status | Branch |
 | :---: | :---: | :--- | :---: | :---: | :---: | :--- |
 | **1** | **HARDEN-05** | **Interview Voice Tracking, Navigation & STAR Tag Fixes** | #20, #22, #23, #35 | M | `COMPLETED` | `fix/HARDEN-05-interview-tracking-nav` |
-| **2** | **HARDEN-06** | **Deck Open Validation, Atomic Private Writes & Guard Tests** | #21, #24, #25, #29, #31 | M | `PLANNED` | `fix/HARDEN-06-persistence-safety-tests` |
+| **2** | **HARDEN-06** | **Deck Open Validation, Atomic Private Writes & Guard Tests** | #21, #24, #25, #29, #31 | M | `COMPLETED` | `fix/HARDEN-06-persistence-safety-tests` |
 | **3** | **HARDEN-07** | **Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup** | #26, #27, #28, #32, #34 | M | `PLANNED` | `fix/HARDEN-07-caching-remote-cleanup` |
 | **4** | **HARDEN-08** | **Dual-Mode UI Separation, Disconnected Mic & Uninstaller Polish** | #30, #33, #36 | M | `PLANNED` | `chore/HARDEN-08-modular-ui-and-polish` |
 
@@ -550,11 +550,11 @@
 - [x] Add regression tests in `tests/test_interview.py` and `tests/test_gui_smoke.py` and pass all verification gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `128 passed`, `PYTHONPATH="src" pytest -v` `82 passed, 3 skipped`, Qt-free 8/8, `desktop-file-validate`, `appstreamcli validate --no-net`).
 
 ### HARDEN-06: Deck Open Validation, Atomic Private Writes & Guard Tests
-- [ ] Validate in `MainWindow.open_file()` (`src/subvoz/app.py`) that `.json` files opened in Interview mode are dicts containing a non-empty `"tabs"` list with at least one dict entry before modifying `self.deck` or `self.deck_path`; otherwise show `file.open_error` (#21).
-- [ ] Guard numeric conversions with `math.isfinite()` in `config.sanitize()` (`src/subvoz/config.py`) and `interview.sanitize_deck()` (`src/subvoz/interview.py`) so `NaN`/`Infinity` fall back to defaults instead of crashing startup (#24).
-- [ ] Extract one shared `atomic_write_private()` helper in `src/subvoz/config.py` (enforcing `0o700` on `config_dir()`, `0o600` on temp files, and `.tmp` cleanup on `OSError`) and reuse it across `migrate_legacy_config()`, `save_conf()`, `save_internal()` (`guion.md`), `save_deck()`, and Interview `save_file()` (`save_deck(..., self.deck_path)`) (#25, #31).
-- [ ] Add unit tests covering `setup_platform()`, symlink rejection in `migrate_legacy_config()` and `migrate_legacy_models()`, non-finite JSON config/deck values, non-deck `.json` open rejection, and first-run `0700`/`0600` autosave permissions (`tests/test_config.py`, `tests/test_speech_models.py`, `tests/test_interview.py`, `tests/test_gui_smoke.py`) (#29).
-- [ ] Verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 8/8, `desktop-file-validate`, `appstreamcli validate --no-net`).
+- [x] Validate in `MainWindow.open_file()` (`src/subvoz/app.py`) that `.json` files opened in Interview mode are dicts containing a non-empty `"tabs"` list with at least one dict entry before modifying `self.deck` or `self.deck_path`; otherwise show `file.open_error` (#21).
+- [x] Guard numeric conversions with `is_finite_number()` / `math.isfinite()` in `config.sanitize()` (`src/subvoz/config.py`) and `interview.sanitize_deck()` (`src/subvoz/interview.py`) so `NaN`/`Infinity` fall back to defaults instead of crashing startup (#24).
+- [x] Extract one shared `atomic_write_private()` helper in `src/subvoz/config.py` (enforcing `0o700` on `config_dir()`, `0o600` on temp files with `O_NOFOLLOW`, and `.tmp` cleanup on error) and reuse it across `migrate_legacy_config()`, `save_conf()`, `save_internal()` (`guion.md`), `save_deck()`, and Interview `save_file()` (`save_deck(..., self.deck_path)`) (#25, #31).
+- [x] Add unit tests covering `setup_platform()`, symlink rejection in `migrate_legacy_config()` and `migrate_legacy_models()`, non-finite JSON config/deck values, non-deck `.json` open rejection, and first-run `0700`/`0600` autosave permissions (`tests/test_config.py`, `tests/test_speech_models.py`, `tests/test_interview.py`, `tests/test_gui_smoke.py`) (#29).
+- [x] Verify all gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `137 passed`, `PYTHONPATH="src" pytest -v` `88 passed, 3 skipped`, Qt-free 8/8, `desktop-file-validate`, `appstreamcli validate --no-net`).
 
 ### HARDEN-07: Interview Parse Caching, Diffed Remote DOM & Dead Code Cleanup
 - [ ] Cache parsed active-tab cards and current beats inside `Prompter.build_doc()` (`src/subvoz/prompter.py`) so `tick()` and `paintEvent()` do zero `parse_cards()` calls per frame, and parse the deck once per edit in `MainWindow` (`src/subvoz/app.py`) (#26).

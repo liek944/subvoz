@@ -369,3 +369,60 @@ def test_beat_matcher_prefix_revision_does_not_replay_consumed_tokens():
     assert short_m.feed_partial("uh database migration") is None
     assert short_m.commit_endpoint("uh database migration") is None
     assert short_m.cursor == 0
+
+
+def test_sanitize_and_load_deck_handle_non_finite_indices(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    tabs_payload = [{"title": "STAR", "content": "# Story\nS: A\nR: B"}]
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        deck = sanitize_deck({"active_tab": bad, "active_card": bad, "tabs": tabs_payload}, lang="en")
+        assert [t.title for t in deck.tabs] == ["STAR"]
+        assert deck.active_tab == 0
+        assert deck.active_card == 0
+
+    clamped = sanitize_deck({"active_tab": 10**400, "active_card": 10**400, "tabs": tabs_payload}, lang="en")
+    assert clamped.active_tab == 0 and clamped.active_card == 0
+
+    cfg_dir = tmp_path / "subvoz"
+    cfg_dir.mkdir()
+    (cfg_dir / "interview_deck.json").write_text(
+        '{"active_tab": NaN, "active_card": Infinity, "tabs": [{"title": "STAR", "content": "# Story"}]}',
+        encoding="utf-8",
+    )
+    loaded = load_deck("en")
+    assert [t.title for t in loaded.tabs] == ["STAR"]
+    assert loaded.active_tab == 0 and loaded.active_card == 0
+
+
+def test_save_deck_tightens_config_dir_and_cleans_tmp_on_error(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import pytest
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    cfg_dir = tmp_path / "subvoz"
+    cfg_dir.mkdir(mode=0o755)
+    cfg_dir.chmod(0o755)
+    deck = InterviewDeck(tabs=[InterviewTab("T", "# C\n- B")])
+    save_deck(deck)
+    target = cfg_dir / "interview_deck.json"
+    assert stat.S_IMODE(cfg_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    orig = target.read_text(encoding="utf-8")
+
+    ext_dir = tmp_path / "exported"
+    ext_dir.mkdir(mode=0o755)
+    ext_dir.chmod(0o755)
+    ext_path = ext_dir / "deck.json"
+    save_deck(deck, ext_path)
+    assert stat.S_IMODE(ext_dir.stat().st_mode) == 0o755
+    assert stat.S_IMODE(ext_path.stat().st_mode) == 0o600
+
+    def fail_replace(self, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError):
+        save_deck(InterviewDeck(tabs=[InterviewTab("New", "# X")]))
+    assert not target.with_name("interview_deck.json.tmp").exists()
+    assert target.read_text(encoding="utf-8") == orig

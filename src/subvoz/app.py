@@ -34,7 +34,16 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .audio import AUDIO_OK, VoiceMeter
-from .config import APP, APP_MODES, load_conf, parse_sections, reading_minutes, save_conf, script_file
+from .config import (
+    APP,
+    APP_MODES,
+    atomic_write_private,
+    load_conf,
+    parse_sections,
+    reading_minutes,
+    save_conf,
+    script_file,
+)
 from .emoji import ensure_emoji_font
 from .i18n import tr
 from .interview import (
@@ -46,7 +55,6 @@ from .interview import (
     append_card_markdown,
     deck_remote_state,
     deck_tag_index,
-    deck_to_dict,
     format_star_card,
     is_sample_deck,
     load_deck,
@@ -576,11 +584,7 @@ class MainWindow(QMainWindow):
     def save_internal(self):
         if self._dirty:
             try:
-                path = script_file()
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = path.with_suffix(".md.tmp")
-                tmp.write_text(self.editor.toPlainText(), encoding="utf-8")
-                tmp.replace(path)
+                atomic_write_private(script_file(), self.editor.toPlainText())
                 self._dirty = False
             except OSError:
                 pass
@@ -612,6 +616,12 @@ class MainWindow(QMainWindow):
             if path.suffix.lower() == ".json":
                 try:
                     raw = json.loads(text)
+                    if not (
+                        isinstance(raw, dict)
+                        and isinstance(raw.get("tabs"), list)
+                        and any(isinstance(t, dict) for t in raw["tabs"])
+                    ):
+                        raise ValueError("invalid interview deck JSON")
                 except ValueError as e:
                     msg = self._t("file.open_error", path=path, err=e)
                     self.status.showMessage(msg, 8000)
@@ -658,8 +668,7 @@ class MainWindow(QMainWindow):
             if self.deck_path is None:
                 return self.save_as()
             try:
-                payload = json.dumps(deck_to_dict(self._sync_deck_from_editors()), indent=2, ensure_ascii=False)
-                self.deck_path.write_text(payload, encoding="utf-8")
+                save_deck(self._sync_deck_from_editors(), self.deck_path)
             except OSError as e:
                 msg = self._t("file.save_error", path=self.deck_path, err=e)
                 self.status.showMessage(msg, 8000)

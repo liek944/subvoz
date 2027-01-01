@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -26,10 +27,37 @@ def _legacy_config_dir() -> Path:
     return _xdg_config_base() / "mirada"
 
 
+def atomic_write_private(path: Path, data: str | bytes) -> None:
+    """Escribe `path` de forma atómica con permisos 0600 (y 0700 en `config_dir()`)."""
+    parent = path.parent
+    if parent == config_dir():
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(parent, 0o700)
+    else:
+        parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp")
+    payload = data.encode("utf-8") if isinstance(data, str) else data
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            f = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with f:
+            f.write(payload)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def migrate_legacy_config() -> bool:
     """Copia una sola vez (sin borrar) los archivos heredados de ~/.config/mirada."""
     dst = config_dir()
-    if dst.exists():
+    if dst.exists() or dst.is_symlink():
         return False
     src = _legacy_config_dir()
     if not src.is_dir() or src.is_symlink():
@@ -40,30 +68,12 @@ def migrate_legacy_config() -> bool:
         return False
 
     copied = False
-    try:
-        dst.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(dst, 0o700)
-    except OSError:
-        return False
-
     for name in candidates:
-        target = dst / name
-        tmp = dst / f".{name}.migrate.tmp"
         try:
-            data = (src / name).read_bytes()
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.fchmod(fd, 0o600)
-                f = os.fdopen(fd, "wb")
-            except BaseException:
-                os.close(fd)
-                raise
-            with f:
-                f.write(data)
-            tmp.replace(target)
+            atomic_write_private(dst / name, (src / name).read_bytes())
             copied = True
         except OSError:
-            tmp.unlink(missing_ok=True)
+            pass
     return copied
 
 
@@ -137,6 +147,10 @@ def is_hex_color(val: object) -> bool:
     return isinstance(val, str) and bool(_HEX_COLOR.fullmatch(val))
 
 
+def is_finite_number(val: object) -> bool:
+    return not isinstance(val, bool) and (isinstance(val, int) or (isinstance(val, float) and math.isfinite(val)))
+
+
 def new_token() -> str:
     return secrets.token_urlsafe(16)
 
@@ -155,15 +169,14 @@ def sanitize(raw: object) -> dict:
             if isinstance(val, bool):
                 conf[key] = val
         elif isinstance(default, int):
-            if isinstance(val, int | float) and not isinstance(val, bool):
+            if is_finite_number(val):
                 lo, hi = RANGES.get(key, (-(10**9), 10**9))
                 conf[key] = max(lo, min(hi, int(val)))
         elif isinstance(default, str):
             if isinstance(val, str):
                 conf[key] = val
         elif isinstance(default, list):
-            if (isinstance(val, list) and len(val) == len(default)
-                    and all(isinstance(x, int | float) and not isinstance(x, bool) for x in val)):
+            if isinstance(val, list) and len(val) == len(default) and all(is_finite_number(x) for x in val):
                 conf[key] = [int(x) for x in val]
     if conf["language"] not in LANGUAGES:
         conf["language"] = DEFAULTS["language"]
@@ -198,19 +211,7 @@ def load_conf() -> dict:
 
 
 def save_conf(conf: dict) -> None:
-    path = config_file()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_suffix(".json.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-        f = os.fdopen(fd, "w", encoding="utf-8")
-    except BaseException:
-        os.close(fd)
-        raise
-    with f:
-        f.write(json.dumps(conf, indent=2, ensure_ascii=False))
-    tmp.replace(path)
+    atomic_write_private(config_file(), json.dumps(conf, indent=2, ensure_ascii=False))
 
 
 def parse_sections(text: str, lang: str = "es") -> list[tuple[str, int]]:

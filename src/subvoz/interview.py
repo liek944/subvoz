@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .aligner import consumed_prefix, normalize_word, word_similarity
-from .config import interview_deck_file, migrate_legacy_config
+from .config import atomic_write_private, interview_deck_file, is_finite_number, migrate_legacy_config
 from .i18n import tr
 
 DECK_VERSION = 1
@@ -509,8 +508,8 @@ def sanitize_deck(raw: object, lang: str = "es") -> InterviewDeck:
 
     raw_tab = raw.get("active_tab", 0)
     raw_card = raw.get("active_card", 0)
-    active_tab = int(raw_tab) if isinstance(raw_tab, int | float) and not isinstance(raw_tab, bool) else 0
-    active_card = int(raw_card) if isinstance(raw_card, int | float) and not isinstance(raw_card, bool) else 0
+    active_tab = int(raw_tab) if is_finite_number(raw_tab) else 0
+    active_card = int(raw_card) if is_finite_number(raw_card) else 0
     return InterviewDeck(tabs=tabs, active_tab=active_tab, active_card=active_card).clamp(lang)
 
 
@@ -528,18 +527,7 @@ def load_deck(lang: str = "es", path: Path | None = None) -> InterviewDeck:
 def save_deck(deck: InterviewDeck, path: Path | None = None) -> None:
     """Guarda el mazo de forma atómica con permisos 0600."""
     target = path or interview_deck_file()
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = target.with_suffix(".json.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-        f = os.fdopen(fd, "w", encoding="utf-8")
-    except BaseException:
-        os.close(fd)
-        raise
-    with f:
-        f.write(json.dumps(deck_to_dict(deck), indent=2, ensure_ascii=False))
-    tmp.replace(target)
+    atomic_write_private(target, json.dumps(deck_to_dict(deck), indent=2, ensure_ascii=False))
 
 
 def format_star_card(

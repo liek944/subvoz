@@ -413,3 +413,48 @@ def test_migrate_legacy_models_once_non_destructive(tmp_path, monkeypatch):
     assert migrate_legacy_models() == []
     assert is_model_installed("en") is False
     assert legacy_dir.is_dir()
+
+
+def test_migrate_legacy_models_rejects_symlinks(tmp_path, monkeypatch):
+    spec_en = MODELS["en"]
+    spec_es = MODELS["es"]
+
+    # 1. Raíz heredada ~/.local/share/mirada/models como enlace simbólico se rechaza.
+    xdg1 = tmp_path / "case1"
+    (xdg1 / "mirada").mkdir(parents=True)
+    real_root = tmp_path / "real_models"
+    (real_root / spec_en.id).mkdir(parents=True)
+    for fname in (spec_en.encoder, spec_en.decoder, spec_en.joiner, spec_en.tokens):
+        (real_root / spec_en.id / fname).write_bytes(b"ok")
+    (xdg1 / "mirada" / "models").symlink_to(real_root)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg1))
+    assert migrate_legacy_models() == []
+    assert not models_dir().exists()
+
+    # 2. Subdirectorio de modelo enlazado simbólicamente se rechaza.
+    xdg2 = tmp_path / "case2"
+    (xdg2 / "mirada" / "models").mkdir(parents=True)
+    (xdg2 / "mirada" / "models" / spec_en.id).symlink_to(real_root / spec_en.id)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg2))
+    assert migrate_legacy_models() == []
+    assert not models_dir().exists()
+
+    # 3. Un archivo de modelo enlazado simbólicamente invalida ese modelo sin bloquear otro válido.
+    xdg3 = tmp_path / "case3"
+    bad_en = xdg3 / "mirada" / "models" / spec_en.id
+    bad_en.mkdir(parents=True)
+    for fname in (spec_en.encoder, spec_en.decoder, spec_en.joiner):
+        (bad_en / fname).write_bytes(b"en")
+    outside_tok = tmp_path / "outside_tokens.txt"
+    outside_tok.write_bytes(b"secret")
+    (bad_en / spec_en.tokens).symlink_to(outside_tok)
+
+    good_es = xdg3 / "mirada" / "models" / spec_es.id
+    good_es.mkdir(parents=True)
+    for fname in (spec_es.encoder, spec_es.decoder, spec_es.joiner, spec_es.tokens):
+        (good_es / fname).write_bytes(b"es")
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg3))
+    assert migrate_legacy_models() == ["es"]
+    assert is_model_installed("es") is True
+    assert is_model_installed("en") is False

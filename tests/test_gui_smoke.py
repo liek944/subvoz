@@ -2115,3 +2115,120 @@ def test_interview_prompter_wheel_and_boundary_navigation_preserve_state(qapp, t
 
     p.close()
     qapp.processEvents()
+
+
+def test_interview_open_rejects_non_deck_json_without_mutating_deck(qapp, tmp_path, monkeypatch):
+    import json
+
+    from subvoz import app as app_mod
+    from subvoz.interview import InterviewDeck, InterviewTab, deck_to_dict
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    warnings_shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_mod.QMessageBox,
+        "warning",
+        staticmethod(lambda _p, title, msg: warnings_shown.append((title, msg))),
+    )
+
+    w = app_mod.MainWindow()
+    w.set_app_mode("interview")
+    w.deck = InterviewDeck(tabs=[InterviewTab("Mine", "# Real Story\nS: Kept")], active_tab=0, active_card=0)
+    w._rebuild_deck_tabs()
+    w._deck_dirty = False
+    orig_path = tmp_path / "original.json"
+    w.deck_path = orig_path
+    orig_title = w.windowTitle()
+
+    for idx, payload in enumerate(
+        (
+            '{"speed": 45, "mode": "notch"}',
+            "[1, 2, 3]",
+            '{"tabs": []}',
+            '{"tabs": ["not-a-dict", 123]}',
+        )
+    ):
+        bad = tmp_path / f"foreign_{idx}.json"
+        bad.write_text(payload, encoding="utf-8")
+        monkeypatch.setattr(app_mod.QFileDialog, "getOpenFileName", staticmethod(lambda *a, p=bad: (str(p), "")))
+        w.open_file()
+        assert len(warnings_shown) == idx + 1
+        assert [t.title for t in w.deck.tabs] == ["Mine"]
+        assert "Real Story" in w._tab_editors[0].toPlainText()
+        assert w.deck_path == orig_path
+        assert w._deck_dirty is False
+        assert w.windowTitle() == orig_title
+
+    # Un mazo JSON válido sí carga y actualiza self.deck y self.deck_path.
+    valid = tmp_path / "valid_deck.json"
+    valid.write_text(
+        json.dumps(deck_to_dict(InterviewDeck(tabs=[InterviewTab("Imported", "# OK\n- Item")]))),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(app_mod.QFileDialog, "getOpenFileName", staticmethod(lambda *a: (str(valid), "")))
+    w.open_file()
+    assert [t.title for t in w.deck.tabs] == ["Imported"]
+    assert w.deck_path == valid
+    assert w._deck_dirty is True
+    assert valid.name in w.windowTitle()
+    w.close()
+    qapp.processEvents()
+
+
+def test_first_run_autosave_and_deck_export_permissions(qapp, tmp_path, monkeypatch):
+    import stat
+
+    from subvoz import app as app_mod
+    from subvoz.config import config_dir, script_file
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert not config_dir().exists()
+
+    w = app_mod.MainWindow()
+    w.editor.setPlainText("# First Run\nPrivate script")
+    w.save_internal()
+    assert stat.S_IMODE(config_dir().stat().st_mode) == 0o700
+    assert stat.S_IMODE(script_file().stat().st_mode) == 0o600
+    assert not script_file().with_name("guion.md.tmp").exists()
+
+    w.set_app_mode("interview")
+    export_dir = tmp_path / "exports"
+    export_dir.mkdir(mode=0o755)
+    export_dir.chmod(0o755)
+    out_json = export_dir / "exported.json"
+    monkeypatch.setattr(app_mod.QFileDialog, "getSaveFileName", staticmethod(lambda *a: (str(out_json), "")))
+    assert w.save_as() is True
+    assert stat.S_IMODE(export_dir.stat().st_mode) == 0o755
+    assert stat.S_IMODE(out_json.stat().st_mode) == 0o600
+    assert not out_json.with_name("exported.json.tmp").exists()
+    w.close()
+    qapp.processEvents()
+
+
+def test_setup_platform_wayland_fallback(monkeypatch):
+    from subvoz.app import setup_platform
+
+    # Wayland por defecto fuerza xcb.
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    monkeypatch.delenv("SUBVOZ_WAYLAND", raising=False)
+    setup_platform()
+    assert os.environ.get("QT_QPA_PLATFORM") == "xcb"
+
+    # SUBVOZ_WAYLAND=1 respeta Wayland nativo.
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    monkeypatch.setenv("SUBVOZ_WAYLAND", "1")
+    setup_platform()
+    assert "QT_QPA_PLATFORM" not in os.environ
+
+    # QT_QPA_PLATFORM explícito nunca se sobreescribe.
+    monkeypatch.delenv("SUBVOZ_WAYLAND", raising=False)
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    setup_platform()
+    assert os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+
+    # Sin WAYLAND_DISPLAY no toca QT_QPA_PLATFORM.
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    setup_platform()
+    assert "QT_QPA_PLATFORM" not in os.environ
