@@ -117,6 +117,7 @@ DEFAULTS: dict = {
     "remote": False,
     "remote_port": 8765,
     "remote_token": "",
+    "remote_transport": "auto", # auto | lan | usb | bluetooth | tailscale
 }
 
 # Rangos válidos para los valores numéricos (se recortan al cargar).
@@ -139,6 +140,7 @@ MODES = ("notch", "floating")
 PANEL_MODES = ("below", "over")
 VOICE_MODES = ("volume", "words")
 SPEECH_LANGS = ("auto", "en", "es")
+REMOTE_TRANSPORTS = ("auto", "lan", "usb", "bluetooth", "tailscale")
 LANGUAGES = LANG_CODES
 _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
@@ -192,6 +194,8 @@ def sanitize(raw: object) -> dict:
         conf["voice_mode"] = DEFAULTS["voice_mode"]
     if conf["speech_lang"] not in SPEECH_LANGS:
         conf["speech_lang"] = DEFAULTS["speech_lang"]
+    if conf["remote_transport"] not in REMOTE_TRANSPORTS:
+        conf["remote_transport"] = DEFAULTS["remote_transport"]
     for key in ("text_color", "accent_color"):
         if not is_hex_color(conf[key]):
             conf[key] = DEFAULTS[key]

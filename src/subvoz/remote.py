@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import html
-import ipaddress
 import json
 import secrets
 import socket
@@ -14,6 +13,8 @@ from urllib.parse import parse_qs, urlparse
 from PySide6.QtCore import QObject, Signal
 
 from .i18n import tr
+from .remote_transports import is_lan as is_lan
+from .remote_transports import pick_lan_ip
 
 COMMANDS = {
     "toggle", "next", "prev", "faster", "slower", "fwd", "back", "restart", "section",
@@ -194,11 +195,6 @@ def remote_page(lang: str = "es") -> str:
     )
 
 
-# Puentes de máquinas virtuales y contenedores: solo si no hay nada mejor.
-_VIRTUAL_PREFIXES = ("docker", "br-", "virbr", "veth", "vmnet", "vboxnet", "lxc", "lxd", "podman", "cni")
-_CGNAT = ipaddress.ip_network("100.64.0.0/10")   # Tailscale y otras VPN usan este rango
-
-
 def _route_ip() -> str:
     """IP de la interfaz con ruta por defecto (no envía paquetes)."""
     try:
@@ -229,32 +225,6 @@ def _interfaces() -> list[tuple[str, str, bool]]:
             if ip.protocol() == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol:
                 out.append((iface.name(), ip.toString(), bool(f & flag.IsPointToPoint)))
     return out
-
-
-def is_lan(ip: str) -> bool:
-    """¿Es una dirección de red local a la que llega un teléfono en la misma Wi-Fi?"""
-    try:
-        a = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    return (a.version == 4 and a.is_private and a not in _CGNAT
-            and not a.is_loopback and not a.is_link_local)
-
-
-def pick_lan_ip(route_ip: str, interfaces: list[tuple[str, str, bool]]) -> str:
-    """Elige la IP que debe abrir el teléfono.
-
-    La de la ruta por defecto sirve casi siempre, pero con una VPN que lleva todo
-    el tráfico (p. ej. Tailscale como exit node) es la del túnel, inalcanzable
-    desde la Wi-Fi. Las VPN suelen ser enlaces punto a punto, así que se prefiere
-    una interfaz que no lo sea, con IP de red local y que no sea un puente virtual.
-    """
-    tunnels = {ip for _n, ip, p2p in interfaces if p2p}
-    if is_lan(route_ip) and route_ip not in tunnels:
-        return route_ip
-    lan = [(name, ip) for name, ip, p2p in interfaces if not p2p and is_lan(ip)]
-    lan.sort(key=lambda t: t[0].lower().startswith(_VIRTUAL_PREFIXES))   # estable: las reales primero
-    return lan[0][1] if lan else route_ip
 
 
 def local_ip() -> str:

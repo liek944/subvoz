@@ -147,6 +147,17 @@ def test_voice_mode_and_speech_lang_validated():
         assert c["speech_lang"] == "auto"
 
 
+def test_remote_transport_validated():
+    from subvoz.config import REMOTE_TRANSPORTS
+
+    assert REMOTE_TRANSPORTS == ("auto", "lan", "usb", "bluetooth", "tailscale")
+    assert sanitize({})["remote_transport"] == "auto"
+    for valid in REMOTE_TRANSPORTS:
+        assert sanitize({"remote_transport": valid})["remote_transport"] == valid
+    for bad in ("wifi", "hotspot", 42, None, True):
+        assert sanitize({"remote_transport": bad})["remote_transport"] == "auto"
+
+
 def test_app_mode_validated_and_deck_path(tmp_path, monkeypatch):
     from subvoz.config import APP_MODES, interview_deck_file
 
