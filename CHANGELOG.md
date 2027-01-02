@@ -1,5 +1,9 @@
 # Cambios
 
+## Sin publicar
+
+- **Diálogo de Ajustes compacto y con desplazamiento**: envuelve el formulario en un `QScrollArea` con protección de rueda para combos/selectores (`_ScrollWheelGuard`), filas compactas, ajuste automático a pantallas pequeñas (`800×480` / `1366×768`) y botones Aceptar/Cancelar siempre visibles.
+
 ## 0.1.0 — 2026-12-31
 
 Primera versión de **Subvoz** (fork evolucionado de [Mirada](https://github.com/jleiva831/mirada), licencia MIT):

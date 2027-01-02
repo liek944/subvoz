@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -12,11 +12,17 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
+    QStyle,
+    QVBoxLayout,
+    QWidget,
 )
 
 from .audio import AUDIO_OK, CALIBRATION_SECONDS, VoiceMeter, calibrate, input_devices
@@ -43,6 +49,30 @@ def screen_label(s, lang: str = "es") -> str:
     return f"{s.name()}{extra} · {g.width()}×{g.height()}{primary}"
 
 
+def _scaled_font(base: QFont, factor: float, min_pt: float, min_px: int) -> QFont:
+    font = QFont(base)
+    if font.pointSizeF() > 0:
+        font.setPointSizeF(max(min_pt, round(font.pointSizeF() * factor, 1)))
+    elif font.pixelSize() > 0:
+        font.setPixelSize(max(min_px, int(round(font.pixelSize() * factor))))
+    return font
+
+
+class _ScrollWheelGuard(QObject):
+    """Redirige la rueda del mouse al área con scroll para evitar cambios accidentales."""
+
+    def __init__(self, scroll_area: QScrollArea):
+        super().__init__(scroll_area)
+        self._scroll_area = scroll_area
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Wheel and isinstance(obj, QWidget):
+            if isinstance(obj, QComboBox) or not obj.hasFocus():
+                self._scroll_area.wheelEvent(event)
+                return True
+        return super().eventFilter(obj, event)
+
+
 class SettingsDialog(QDialog):
     _dl_progress = Signal(int, int)
     _dl_done = Signal(bool, str)
@@ -57,21 +87,61 @@ class SettingsDialog(QDialog):
         self._dl_progress.connect(self._on_dl_progress)
         self._dl_done.connect(self._on_dl_done)
         self.setWindowTitle(self._t("settings.title"))
-        f = QFormLayout(self)
 
-        self.language = QComboBox()
+        ui_font = _scaled_font(QDialog.font(self), 0.85, 8.0, 10)
+        hint_font = _scaled_font(ui_font, 0.90, 7.5, 9)
+        self.setFont(ui_font)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(6)
+
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._wheel_guard = _ScrollWheelGuard(self.scroll_area)
+
+        self._content = QWidget(self.scroll_area)
+        self._content.setFont(ui_font)
+        f = QFormLayout(self._content)
+        f.setContentsMargins(2, 2, 6, 2)
+        f.setHorizontalSpacing(8)
+        f.setVerticalSpacing(3)
+        f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+
+        def _compact_combo(cb: QComboBox, min_chars: int = 12) -> QComboBox:
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(min_chars)
+            cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            return cb
+
+        def _hint_label() -> QLabel:
+            lbl = QLabel()
+            lbl.setFont(hint_font)
+            lbl.setStyleSheet("color: gray")
+            lbl.setWordWrap(True)
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            return lbl
+
+        self.language = _compact_combo(QComboBox(), 8)
         for code, label in LANGUAGES:
             self.language.addItem(label, code)
         self.language.setCurrentIndex(max(0, self.language.findData(self._lang)))
-        f.addRow(self._t("settings.language"), self.language)
 
-        self.app_mode = QComboBox()
+        self.app_mode = _compact_combo(QComboBox(), 10)
         for app_mode in APP_MODES:
             self.app_mode.addItem(self._t(f"mode.{app_mode}"), app_mode)
         self.app_mode.setCurrentIndex(max(0, self.app_mode.findData(conf.get("app_mode", "teleprompter"))))
-        f.addRow(self._t("settings.app_mode"), self.app_mode)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.language, 1)
+        row.addSpacing(4)
+        row.addWidget(QLabel(self._t("settings.app_mode")))
+        row.addWidget(self.app_mode, 1)
+        f.addRow(self._t("settings.language"), row)
 
-        self.interview_view = QComboBox()
+        self.interview_view = _compact_combo(QComboBox(), 14)
         for view in INTERVIEW_VIEWS:
             self.interview_view.addItem(self._t(f"settings.interview_view_{view}"), view)
         self.interview_view.setCurrentIndex(max(0, self.interview_view.findData(conf.get("interview_view", "card"))))
@@ -84,14 +154,14 @@ class SettingsDialog(QDialog):
         self.interview_target.setValue(int(conf.get("interview_target_sec", 120)))
         f.addRow(self._t("settings.interview_target"), self.interview_target)
 
-        self.mode = QComboBox()
+        self.mode = _compact_combo(QComboBox(), 14)
         self.mode.addItem(self._t("settings.mode_notch"), "notch")
         self.mode.addItem(self._t("settings.mode_floating"), "floating")
         self.mode.setCurrentIndex(0 if conf["mode"] == "notch" else 1)
         f.addRow(self._t("settings.mode"), self.mode)
 
         # --- pantalla ---
-        self.screen_box = QComboBox()
+        self.screen_box = _compact_combo(QComboBox(), 14)
         self.screen_box.addItem(self._t("settings.screen_auto"), "")
         for s in QGuiApplication.screens():
             self.screen_box.addItem(screen_label(s, self._lang), s.name())
@@ -104,7 +174,7 @@ class SettingsDialog(QDialog):
         f.addRow(self._t("settings.screen"), self.screen_box)
 
         # --- posición de la cámara ---
-        self.cam_preset = QComboBox()
+        self.cam_preset = _compact_combo(QComboBox(), 10)
         for label_key, key in (("settings.cam_center", "center"), ("settings.cam_left", "left"),
                                ("settings.cam_right", "right"), ("settings.cam_custom", "custom")):
             self.cam_preset.addItem(self._t(label_key), key)
@@ -114,18 +184,20 @@ class SettingsDialog(QDialog):
         self._sync_preset(conf["camera_x_pct"])
         self.cam_preset.activated.connect(self._preset_chosen)
         self.cam_pct.valueChanged.connect(self._sync_preset)
-        row = QHBoxLayout(); row.addWidget(self.cam_preset); row.addWidget(self.cam_pct)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.cam_preset, 1); row.addWidget(self.cam_pct)
         f.addRow(self._t("settings.camera"), row)
 
         # --- panel superior ---
-        self.panel = QComboBox()
+        self.panel = _compact_combo(QComboBox(), 14)
         self.panel.addItem(self._t("settings.panel_below"), "below")
         self.panel.addItem(self._t("settings.panel_over"), "over")
         self.panel.setCurrentIndex(max(0, self.panel.findData(conf["panel_mode"])))
-        self.panel_hint = QLabel()
-        self.panel_hint.setStyleSheet("color: gray")
-        f.addRow(self._t("settings.panel"), self.panel)
-        f.addRow("", self.panel_hint)
+        self.panel_hint = _hint_label()
+        panel_box = QVBoxLayout(); panel_box.setContentsMargins(0, 0, 0, 0); panel_box.setSpacing(2)
+        panel_box.addWidget(self.panel)
+        panel_box.addWidget(self.panel_hint)
+        f.addRow(self._t("settings.panel"), panel_box)
         self.update_panel_hint()
 
         # --- tamaño ---
@@ -135,16 +207,22 @@ class SettingsDialog(QDialog):
         self.nh.setRange(*RANGES["notch_height"])
         self.nh.setSuffix(self._t("settings.notch_h_suffix"))
         self.nh.setValue(conf["notch_height"])
-        row = QHBoxLayout(); row.addWidget(self.nw); row.addWidget(self.nh)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.nw, 1); row.addWidget(self.nh, 1)
         f.addRow(self._t("settings.notch_size"), row)
 
         self.font = QSpinBox(); self.font.setRange(10, 90); self.font.setValue(conf["font_size"])
-        f.addRow(self._t("settings.font_size"), self.font)
-
         self.text_color = conf["text_color"]
         self.btn_color = QPushButton(self.text_color)
+        self.btn_color.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.btn_color.clicked.connect(self.pick_color)
-        f.addRow(self._t("settings.text_color"), self.btn_color)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.font)
+        row.addSpacing(4)
+        row.addWidget(QLabel(self._t("settings.text_color")))
+        row.addWidget(self.btn_color)
+        row.addStretch(1)
+        f.addRow(self._t("settings.font_size"), row)
 
         self.opacity = QSlider(Qt.Orientation.Horizontal); self.opacity.setRange(80, 255)
         self.opacity.setValue(conf["bg_opacity"])
@@ -152,7 +230,15 @@ class SettingsDialog(QDialog):
 
         self.speed = QSpinBox(); self.speed.setRange(5, 300); self.speed.setValue(conf["speed"])
         self.speed.setSuffix(" px/s")
-        f.addRow(self._t("settings.speed"), self.speed)
+        self.countdown = QSpinBox(); self.countdown.setRange(0, 10); self.countdown.setValue(conf["countdown"])
+        self.countdown.setSuffix(" s")
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.speed)
+        row.addSpacing(4)
+        row.addWidget(QLabel(self._t("settings.countdown")))
+        row.addWidget(self.countdown)
+        row.addStretch(1)
+        f.addRow(self._t("settings.speed"), row)
 
         self.voice = QCheckBox(self._t("settings.voice_check"))
         self.voice.setChecked(conf["voice"])
@@ -161,14 +247,14 @@ class SettingsDialog(QDialog):
             self.voice.setEnabled(False)
         f.addRow(self._t("settings.voice"), self.voice)
 
-        self.voice_mode = QComboBox()
+        self.voice_mode = _compact_combo(QComboBox(), 14)
         for mode in VOICE_MODES:
             self.voice_mode.addItem(self._t(f"settings.voice_mode_{mode}"), mode)
         idx = self.voice_mode.findData(conf.get("voice_mode", "volume"))
         self.voice_mode.setCurrentIndex(max(0, idx))
         f.addRow(self._t("settings.voice_mode"), self.voice_mode)
 
-        self.speech_lang = QComboBox()
+        self.speech_lang = _compact_combo(QComboBox(), 14)
         self.speech_lang.addItem(self._t("settings.speech_lang_auto"), "auto")
         for code, label in LANGUAGES:
             if code in SPEECH_LANGS:
@@ -177,12 +263,12 @@ class SettingsDialog(QDialog):
         self.speech_lang.setCurrentIndex(max(0, idx))
         f.addRow(self._t("settings.speech_lang"), self.speech_lang)
 
-        self.model_status = QLabel()
-        self.model_status.setStyleSheet("color: gray")
-        self.model_status.setWordWrap(True)
+        self.model_status = _hint_label()
         self.model_btn = QPushButton()
+        self.model_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.model_btn.clicked.connect(self._toggle_model_action)
-        row = QHBoxLayout(); row.addWidget(self.model_status, 1); row.addWidget(self.model_btn)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.model_status, 1); row.addWidget(self.model_btn)
         f.addRow(self._t("settings.model"), row)
 
         self.sens = QSlider(Qt.Orientation.Horizontal); self.sens.setRange(0, 100)
@@ -191,13 +277,14 @@ class SettingsDialog(QDialog):
         self.calib_btn.setToolTip(self._t("settings.calib_tooltip"))
         self.calib_btn.clicked.connect(self.start_calibration)
         self.calib_btn.setEnabled(AUDIO_OK)
-        row = QHBoxLayout(); row.addWidget(self.sens, 1); row.addWidget(self.calib_btn)
-        f.addRow(self._t("settings.sensitivity"), row)
-        self.calib_msg = QLabel()
-        self.calib_msg.setStyleSheet("color: gray")
-        self.calib_msg.setWordWrap(True)
+        self.calib_msg = _hint_label()
         self.calib_msg.hide()
-        f.addRow("", self.calib_msg)
+        sens_box = QVBoxLayout(); sens_box.setContentsMargins(0, 0, 0, 0); sens_box.setSpacing(2)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.sens, 1); row.addWidget(self.calib_btn)
+        sens_box.addLayout(row)
+        sens_box.addWidget(self.calib_msg)
+        f.addRow(self._t("settings.sensitivity"), sens_box)
         self._calib_meter: VoiceMeter | None = None
         self._calib_left = 0
         self._calib_gen = 0
@@ -208,7 +295,7 @@ class SettingsDialog(QDialog):
         self.language.currentIndexChanged.connect(self._update_voice_controls)
         self._update_voice_controls()
 
-        self.device = QComboBox()
+        self.device = _compact_combo(QComboBox(), 14)
         self.device.addItem(self._t("settings.mic_default"), "")
         for i, name in input_devices():
             self.device.addItem(f"{i}: {name}", str(i))
@@ -222,14 +309,12 @@ class SettingsDialog(QDialog):
         self.device.setCurrentIndex(max(0, idx))
         f.addRow(self._t("settings.mic"), self.device)
 
-        self.countdown = QSpinBox(); self.countdown.setRange(0, 10); self.countdown.setValue(conf["countdown"])
-        self.countdown.setSuffix(" s")
-        f.addRow(self._t("settings.countdown"), self.countdown)
-
         self.hover = QCheckBox(self._t("settings.hover")); self.hover.setChecked(conf["hover_pause"])
-        f.addRow("", self.hover)
         self.mirror = QCheckBox(self._t("settings.mirror")); self.mirror.setChecked(conf["mirror"])
-        f.addRow("", self.mirror)
+        opts_box = QVBoxLayout(); opts_box.setContentsMargins(0, 0, 0, 0); opts_box.setSpacing(2)
+        opts_box.addWidget(self.hover)
+        opts_box.addWidget(self.mirror)
+        f.addRow("", opts_box)
 
         self.remote = QCheckBox(self._t("settings.remote_check"))
         self.remote.setChecked(conf["remote"])
@@ -237,12 +322,62 @@ class SettingsDialog(QDialog):
         self.port = QSpinBox(); self.port.setRange(1024, 65535); self.port.setValue(conf["remote_port"])
         f.addRow(self._t("settings.port"), self.port)
 
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.button(QDialogButtonBox.StandardButton.Ok).setText(self._t("btn.ok"))
-        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(self._t("btn.cancel"))
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        f.addRow(bb)
+        for cls in (QComboBox, QSpinBox, QSlider):
+            for widget in self._content.findChildren(cls):
+                widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                widget.installEventFilter(self._wheel_guard)
+
+        self.scroll_area.setWidget(self._content)
+        outer.addWidget(self.scroll_area, 1)
+
+        sep = QFrame(self)
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setFrameShadow(QFrame.Shadow.Sunken)
+        outer.addWidget(sep)
+
+        self._buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self._buttons.button(QDialogButtonBox.StandardButton.Ok).setText(self._t("btn.ok"))
+        self._buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(self._t("btn.cancel"))
+        self._buttons.accepted.connect(self.accept)
+        self._buttons.rejected.connect(self.reject)
+        outer.addWidget(self._buttons)
+
+        self._fit_to_screen()
+
+    def _dialog_screen(self):
+        parent = self.parentWidget()
+        scr = parent.screen() if parent is not None else None
+        return scr if scr is not None else QGuiApplication.primaryScreen()
+
+    def _compute_preferred_size(self) -> QSize:
+        self._content.adjustSize()
+        content_hint = self._content.sizeHint()
+        buttons_hint = self._buttons.sizeHint()
+        sb_w = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent) + 8
+        margins = self.layout().contentsMargins() if self.layout() is not None else None
+        mw = (margins.left() + margins.right()) if margins is not None else 16
+        mh = (margins.top() + margins.bottom()) if margins is not None else 16
+
+        ideal_w = max(content_hint.width() + sb_w + mw, buttons_hint.width() + mw)
+        ideal_h = content_hint.height() + buttons_hint.height() + mh + 22
+
+        scr = self._dialog_screen()
+        if scr is not None:
+            avail = scr.availableGeometry()
+            max_w = max(300, min(int(avail.width() * 0.90), avail.width() - 40))
+            max_h = max(220, min(int(avail.height() * 0.78), avail.height() - 90, 580))
+        else:
+            max_w, max_h = 500, 540
+
+        return QSize(min(ideal_w, max_w), min(ideal_h, max_h))
+
+    def _fit_to_screen(self) -> None:
+        self._pref_size = self._compute_preferred_size()
+        self.setMinimumSize(min(320, self._pref_size.width()), min(220, self._pref_size.height()))
+        self.resize(self._pref_size)
+
+    def sizeHint(self) -> QSize:
+        return self._pref_size
 
     def _t(self, key: str, **kw: object) -> str:
         return tr(self._lang, key, **kw)
@@ -305,6 +440,7 @@ class SettingsDialog(QDialog):
     def show_calib(self, msg: str):
         self.calib_msg.setText(msg)
         self.calib_msg.show()
+        self.scroll_area.ensureWidgetVisible(self.calib_msg)
 
     # ---------- voz y modelos ----------
     def _target_speech_lang(self) -> str:

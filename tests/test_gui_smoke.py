@@ -2407,3 +2407,95 @@ def test_modular_interview_ui_and_hud_separation(qapp, tmp_path, monkeypatch):
     w.stop_prompter()
     w.close()
     qapp.processEvents()
+
+
+def test_settings_dialog_compact_and_scrollable_on_small_screens(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QDialog, QScrollArea
+
+    from subvoz import settings as st
+    from subvoz.config import load_conf
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    class _SmallScreen:
+        def availableGeometry(self):
+            return QRect(0, 0, 800, 480)
+
+    monkeypatch.setattr(st.SettingsDialog, "_dialog_screen", lambda self: _SmallScreen())
+    conf = load_conf()
+    conf["language"] = "en"
+    d = st.SettingsDialog(conf)
+    d.show()
+    qapp.processEvents()
+
+    assert isinstance(d.scroll_area, QScrollArea)
+    assert d.scroll_area.widgetResizable() is True
+    assert d.scroll_area.widget() is d._content
+    # Los botones Aceptar/Cancelar permanecen fuera del área con scroll, siempre visibles.
+    assert not d.scroll_area.isAncestorOf(d._buttons)
+    # El diálogo cabe cómodamente en una pantalla de 480 px de alto y se puede reducir aún más.
+    assert d.height() <= 480 - 90
+    assert d.sizeHint().height() <= 480 - 90
+    assert d.minimumWidth() <= 320
+    assert d.minimumHeight() <= 220
+    # Fuente compacta respecto a la fuente base de la aplicación.
+    app_pt = qapp.font().pointSizeF()
+    dlg_pt = QDialog.font(d).pointSizeF()
+    if app_pt > 0 and dlg_pt > 0:
+        assert dlg_pt <= app_pt
+
+    vbar = d.scroll_area.verticalScrollBar()
+    assert vbar.maximum() > 0
+
+    # La rueda sobre un QComboBox (incluso con foco) o QSpinBox sin foco desplaza el scroll sin alterar valores.
+    d.language.setFocus()
+    orig_lang_idx = d.language.currentIndex()
+    ev = QWheelEvent(
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QPoint(0, 0),
+        QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    qapp.sendEvent(d.language, ev)
+    qapp.processEvents()
+    assert vbar.value() > 0
+    assert d.language.currentIndex() == orig_lang_idx
+
+    before_spin_scroll = vbar.value()
+    orig_speed = d.speed.value()
+    ev2 = QWheelEvent(
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QPoint(0, 0),
+        QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    qapp.sendEvent(d.speed, ev2)
+    qapp.processEvents()
+    assert vbar.value() > before_spin_scroll
+    assert d.speed.value() == orig_speed
+
+    # Mostrar calib_msg dentro del scroll no desborda el diálogo.
+    h_before = d.height()
+    d.show_calib("Done: background noise 10 %, sensitivity set to 70.")
+    qapp.processEvents()
+    assert d.calib_msg.isVisible()
+    assert d.height() == h_before
+    d.close()
+
+    # Sin pantalla disponible (None), usa límites seguros sin fallar.
+    monkeypatch.setattr(st.SettingsDialog, "_dialog_screen", lambda self: None)
+    d_none = st.SettingsDialog(conf)
+    assert d_none.height() <= 540
+    assert d_none.width() <= 500
+    d_none.close()
+    qapp.processEvents()

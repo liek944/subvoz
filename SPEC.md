@@ -1,18 +1,18 @@
 # Subvoz — Architecture, Audit & Hardening Specification
-**Updated:** 2027-01-01 (Rounds 1–4 & `REBRAND-01` Completed; `v0.1.0`)  
-**Baseline Verified:** 144/144 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/subvoz/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `90 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `bash -n uninstall.sh` passing, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` + DOM diffing test on ES/EN remote `<script>` passing  
-**Prior Releases / Cycles:** Evolved from Mirada (`v0.1.0`–`v0.5.0`, MIT); Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`); Round 2 (`SPEECH-01` `4c7e584`, `SPEECH-02`); upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); Round 3 (`INT-01` `bd383cc`, `INT-02` `4e10ff7`, `INT-03` `bcea55c`); `REBRAND-01` (`8708447`, Subvoz `v0.1.0`); `162293e` (Subvoz dual-mode media refresh)  
-**Active Roadmap:** Round 4 — Post-Rebrand Hardening, Performance & Modularity (`HARDEN-05`–`HARDEN-08` COMPLETED, `4/4 COMPLETED`; Rounds 1–3 & `REBRAND-01` COMPLETED)
+**Updated:** 2027-01-02 (Rounds 1–4, `REBRAND-01`, & `UI-01` Completed; Round 5 Active — `REMOTE-01`–`REMOTE-02` `PLANNED`)  
+**Baseline Verified:** 145/145 tests passing across 10 suites (`PYTHONPATH="src:$HOME/.local/share/subvoz/venv/lib/python3.14/site-packages" QT_QPA_PLATFORM=offscreen pytest -v`; `90 passed, 3 skipped` in pure-Python `PYTHONPATH="src" pytest -v` without PySide6/sounddevice), `ruff check .` passing with 0 errors, `bash -n install.sh uninstall.sh` passing, `desktop-file-validate data/subvoz.desktop` passing, `appstreamcli validate --no-net data/io.github.liek944.subvoz.metainfo.xml` passing, Qt-free 8/8 import check passing, `node --check` + DOM diffing test on ES/EN remote `<script>` passing  
+**Prior Releases / Cycles:** Evolved from Mirada (`v0.1.0`–`v0.5.0`, MIT); Round 1 (`I18N-01`, `HARDEN-01`–`HARDEN-04`); Round 2 (`SPEECH-01` `4c7e584`, `SPEECH-02`); upstream merge `b1d52ce` (color emoji fallback, experimental macOS support, VPN-safe LAN IP selection); Round 3 (`INT-01` `bd383cc`, `INT-02` `4e10ff7`, `INT-03` `bcea55c`); `REBRAND-01` (`8708447`, Subvoz `v0.1.0`); `162293e` (Subvoz dual-mode media refresh); Round 4 (`HARDEN-05` `3cabfb5`, `HARDEN-06` `47433ec`, `HARDEN-07` `adfc847`, `HARDEN-08` `cced569`); Round 5 (`UI-01` completed)  
+**Active Roadmap:** Round 5 — Compact Settings & Multi-Transport Phone Remote + QR Code (`1/3 COMPLETED`: `UI-01` `COMPLETED`, `REMOTE-01`–`REMOTE-02` `PLANNED`; Rounds 1–4 & `REBRAND-01` COMPLETED)
 
 ---
 
 ## Executive Summary
 
 **What this repo does:** Subvoz (evolved from Mirada, MIT) is a Linux (and experimental macOS) desktop teleprompter and dual-mode interview cue-card HUD (Python 3.10+ / PySide6 / NumPy / sounddevice, with optional `sherpa-onnx` offline speech recognition). In classic **Teleprompter** mode, it displays a continuous script in an always-on-top notch strip under the webcam or a floating window, advancing while the user speaks (volume or offline EN/ES word tracking) and jumping between `#` sections. In **Interview** mode, it adds multi-tab cue-card decks, isolated glanceable STAR scenario cards with competency tags and answer pacing, tabbed/searchable phone remote switching, and optional offline voice beat tracking. It ships via `install.sh` (`~/.local`), `.deb`, and self-updating `AppImage` packages, and performs a one-time non-destructive migration of legacy `~/.config/mirada` and `~/.local/share/mirada/models` user data.  
-**Assumed runtime / load:** Single-user Linux desktop (X11 or Wayland via XWayland, plus experimental macOS Cocoa, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone streaming ~47 chunks/s at 48 kHz / `blocksize=1024`, scripts and 5–50 card multi-tab interview decks, optional trusted LAN Wi-Fi for one phone remote polling every 2 s) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
+**Assumed runtime / load:** Single-user Linux desktop (X11 or Wayland via XWayland, plus experimental macOS Cocoa, single or multi-monitor layouts with top/bottom panels, optional PortAudio/ALSA/PipeWire microphone streaming ~47 chunks/s at 48 kHz / `blocksize=1024`, scripts and 5–50 card multi-tab interview decks, optional local phone remote over LAN Wi-Fi, USB tethering, Bluetooth PAN, or Tailscale polling every 2 s) targeting Debian 12/13, Ubuntu 22.04/24.04, Fedora, Arch, and generic x86_64 AppImage hosts.
 
-**Verdict:** Base test/lint/metadata gates are green (`125/125` passing), but a fresh `v0.1.0` audit uncovered 6 Must-Fix defects (`#20`–`#25`): Interview mouse-wheel scrolling resets offline voice beat tracking to `-1`, opening a non-deck `.json` wipes the user's deck, edge card/tab presses wipe the answer timer and beat check-offs, ASR prefix revisions replay consumed tokens in `BeatMatcher`, non-finite JSON numbers (`NaN`/`Infinity`) crash startup, and first-run autosave/deck export can leave private files readable (`0755`/`0644`). Fix `HARDEN-05` and `HARDEN-06` first.  
-**Lean Opportunity:** `-50 lines, -0 dependencies possible` by consolidating 3+ duplicated atomic `0600` file writers into one `atomic_write_private()` helper, deleting no-op `Prompter.moveEvent()` and unused remote state/command plumbing (`interview_view`, `prev_tab`, `next_tab`, `load_deck(path=)`), caching parsed interview cards instead of re-parsing 40×/s in `Prompter` and 37×/keystroke in `MainWindow`, and separating Interview UI helpers out of the 1,100-line `Prompter` and 1,000-line `MainWindow` classes.
+**Verdict:** All Round 1–4 defects (`#1`–`#36`) and `UI-01` (`#39`) are resolved and all 145 tests and lint/metadata gates are green. Two Round 5 usability/connectivity gaps remain for real-world phone remote usage (`#37`–`#38`): `RemoteBridge.start()` computes only one static LAN IP at start time (hiding USB tethering, Bluetooth PAN, and Tailscale links that bypass ISP router AP/client isolation, and showing stale URLs across network switches), and Subvoz provides no QR code, one-click URL copy, or contextual firewall/dual-link guidance. Next build `REMOTE-01` and `REMOTE-02`.  
+**Lean Opportunity:** Implement both multi-transport classification (`remote_transports.py`) and ISO/IEC 18004 Byte-mode QR encoding (`qr.py`) in ~400 lines of dependency-free, Qt-free stdlib Python (`0` new packages) and isolate the new Qt dialog in `remote_dialog.py` so `MainWindow` and `SettingsDialog` stay lean and zero background network polling runs when the dialog is closed.
 
 ---
 
@@ -33,8 +33,11 @@
 | `src/subvoz/interview_ui.py` | No | Qt Interview workspace widget (`InterviewWorkspace(QWidget)` + `StarCardDialog(QDialog)`) managing multi-tab deck editors, STAR story insertion, competency tag filter/jump bar, and validated `.json`/`.md` open/save. |
 | `src/subvoz/interview_hud.py` | No | Qt Interview HUD controller/renderer (`InterviewHud`) isolating cached card/beat state, stepper/card HTML generation, beat-tracking sync, pacing bar/status painting, and Interview key/remote/context-menu handling for `Prompter`. |
 | `src/subvoz/prompter.py` | No | Frameless always-on-top `Prompter(QWidget)` (`notch` / `floating`), delegating Interview HUD state/rendering to `InterviewHud`, adaptive battery timer (`FPS_MOVING=16`, `FPS_VOICE=50`, `FPS_IDLE=250`), HTML `QTextDocument`, mirror paint, keyboard/mouse/remote controls, display-change listeners. |
-| `src/subvoz/settings.py` | No | `SettingsDialog(QDialog)` covering language, mode, screen picker, camera presets, panel mode, notch dimensions, typography/color/opacity, speed, voice sensitivity + 3 s live noise calibration, mic selector (preserving disconnected saved mics), countdown, hover pause, mirror, and remote port. |
-| `src/subvoz/remote.py` | No | `RemoteBridge(QObject)` running stdlib `ThreadingHTTPServer` on a daemon thread, constant-time token auth (`secrets.compare_digest`), `COMMANDS` allowlist, localized mobile HTML UI (`remote_page()`). |
+| `src/subvoz/settings.py` | No | `SettingsDialog(QDialog)` (compact scrollable `QScrollArea` with `_ScrollWheelGuard`, `_scaled_font()`, and screen-bounded `_fit_to_screen()`) covering language, mode, screen picker, camera presets, panel mode, notch dimensions, typography/color/opacity, speed, voice sensitivity + 3 s live noise calibration, mic selector (preserving disconnected saved mics), countdown, hover pause, mirror, and remote port. |
+| `src/subvoz/remote.py` | No | `RemoteBridge(QObject)` running stdlib `ThreadingHTTPServer` on a daemon thread, constant-time token auth (`secrets.compare_digest`), `COMMANDS` allowlist, localized mobile HTML UI (`remote_page()`), and `is_lan()` / `pick_lan_ip()` IP selection. |
+| `src/subvoz/remote_transports.py` *(planned `REMOTE-01`)* | Yes | Pure-Python multi-transport endpoint discovery & classification (`LAN / Wi-Fi`, `USB Tethering` via `ipheth`/`rndis_host`/`cdc_ether`/`usb*`, `Bluetooth PAN` via `bnep*`, `Tailscale` via `100.64.0.0/10`), preferred-transport selection, and sanitized UFW / dual-link guidance helpers. |
+| `src/subvoz/qr.py` *(planned `REMOTE-01`)* | Yes | Pure-Python stdlib ISO/IEC 18004 Byte-mode QR code encoder (Versions 1–10, Error Correction Level M, `QUIET_ZONE = 4`) returning immutable boolean module matrices with zero external dependencies. |
+| `src/subvoz/remote_dialog.py` *(planned `REMOTE-02`)* | No | Qt `QrWidget` (pixel-aligned `QPainter` QR renderer with 4-module white quiet zone) and `RemoteDialog(QDialog)` providing live transport switching, URL copy, periodic refresh while open, and contextual firewall / dual-link instructions. |
 | `src/subvoz/app.py` | No | `MainWindow(QMainWindow)` dual-mode script editor & `InterviewWorkspace` host, toolbar/shortcuts, autosave & remote state timers, `setup_platform()` XWayland fallback (`SUBVOZ_WAYLAND=1`), crash logging (`~/.local/state/subvoz/crash.log`), CLI entrypoint (`subvoz --start`, `--version`, `--help`). |
 | `data/` & `packaging/` | N/A | Desktop entry (`data/subvoz.desktop`), AppStream metadata (`data/io.github.liek944.subvoz.metainfo.xml`), `.deb` and AppImage build/test scripts (`packaging/`), and GitHub Actions (`ci.yml`, `release.yml`). |
 
@@ -222,6 +225,18 @@
     - **Fix:** Delete `Prompter.moveEvent()`, drop `"interview_view"` from remote state, remove unused `"prev_tab"`/`"next_tab"` remote branches (unless buttons are added), and remove the unused `path` parameter from `load_deck()`.
     - **If we skip it:** Dead plumbing stays in the remote API and widget surface to read and maintain.
 
+37. **Single static remote URL hides USB tethering, Bluetooth PAN, Tailscale, and live network changes** (`src/subvoz/remote.py:L215-L261`, `src/subvoz/remote.py:L368`, `src/subvoz/app.py:L485-L500`)
+    - **What this is:** Network interface enumeration and URL generation for the phone remote (`_interfaces()`, `pick_lan_ip()`, `RemoteBridge.start()`, `MainWindow.apply_remote()`).
+    - **Problem:** `RemoteBridge.start()` computes a single URL once at server start using `pick_lan_ip()`, which returns only one IPv4 address, intentionally skips Tailscale CGNAT (`100.64.0.0/10`), cannot distinguish or surface secondary direct transports (iPhone/Android USB tethering `ipheth`/`rndis_host`/`cdc_ether`/`enx*` or Bluetooth PAN `bnep*`) when the laptop remains on home Wi-Fi for video calls, and never updates `self.remote_url` when interfaces change (e.g., switching to a phone hotspot or plugging in USB). On ISP routers with AP/Client Isolation (where LAN Wi-Fi blocks peer-to-peer traffic), users have no way to discover or select working alternate transports from Subvoz.
+    - **Fix:** Add a Qt-free transport discovery module (`src/subvoz/remote_transports.py`) classifying all live `LAN / Wi-Fi`, `USB Tethering`, `Bluetooth PAN`, and `Tailscale` endpoints (with Linux sysfs driver/devtype probes and subnet prefix lengths), add `"remote_transport"` (`auto`/`lan`/`usb`/`bluetooth`/`tailscale`) to `config.py`, expose `RemoteBridge.endpoints()` / `url_for()`, and refresh live inside `RemoteDialog`.
+    - **If we skip it:** Users behind ISP AP-isolated routers or running dual-link setups (Wi-Fi internet + USB/Bluetooth phone tether or Tailscale) cannot see or connect to their working remote URL without manually inspecting `ip addr` in a terminal.
+
+38. **No scannable QR code, one-click URL copy, or contextual firewall / dual-link guidance for phone remote** (`src/subvoz/app.py:L616-L639`, `src/subvoz/settings.py:L319-L323`)
+    - **What this is:** Phone onboarding UX for opening the tokenized remote URL (`http://<ip>:<port>/?t=<22-char-token>`).
+    - **Problem:** The tokenized remote URL is only displayed as plain status-bar text and inside `QMessageBox.information()` (`show_help()`), forcing phone users to manually transcribe a case-sensitive 22-character secret token on a mobile keyboard, with no QR code, no Copy button, and no transport-specific firewall/routing guidance (such as allowing `172.20.10.0/28` in `ufw` for iPhone hotspot/USB/Bluetooth tethering or setting `ipv4.never-default yes` so USB/Bluetooth tethering does not hijack Zoom/Meet traffic off home Wi-Fi).
+    - **Fix:** Implement a dependency-free, Qt-free ISO/IEC 18004 Byte-mode QR encoder (`src/subvoz/qr.py`) and a dedicated `RemoteDialog` (`src/subvoz/remote_dialog.py`) with crisp `QPainter` QR rendering (4-module white quiet zone), transport picker, one-click Copy URL, live refresh while open, and copyable contextual UFW / dual-link hints.
+    - **If we skip it:** Connecting a phone remains error-prone (manual token typing) and confusing when UFW blocks hotspot/USB subnets (`172.20.10.0/28`) with a silent white loading screen in mobile Safari.
+
 ---
 
 ### Nice to Have
@@ -268,6 +283,12 @@
     - **Fix:** Mirror `screen_box`: if `conf["input_device"]` is non-empty and `findData()` returns `-1`, append a `(disconnected)` placeholder item preserving that value.
     - **If we skip it:** Users must re-select their external microphone every time they change settings while it is unplugged.
 
+39. **[Resolved in `UI-01`] Uncommitted compact/scrollable `SettingsDialog` WIP in working tree** (`src/subvoz/settings.py:L52-L380`, `tests/test_gui_smoke.py:L2412-L2501`)
+    - **What this is:** Working-tree UI enhancement making `SettingsDialog` fit small displays (e.g. 800×480 / 1366×768) inside a `QScrollArea` with `_ScrollWheelGuard`, `_scaled_font()`, screen-bounded `_fit_to_screen()`, and pinned `OK`/`Cancel` buttons.
+    - **Problem:** The implementation and offscreen Qt regression test (`test_settings_dialog_compact_and_scrollable_on_small_screens`) are modified on disk atop `cced569` (`chore/HARDEN-08-modular-ui-and-polish`) and pass `ruff check .` and `145/145` tests, but are not yet committed on a dedicated milestone branch or recorded in `CHANGELOG.md`.
+    - **Fix:** Complete `UI-01` by verifying all gates, updating docs/specs, and committing cleanly on `feat/UI-01-compact-scrollable-settings` before starting `REMOTE-01`.
+    - **If we skip it:** Working-tree edits remain mixed onto the completed `HARDEN-08` branch and risk tangling with Round 5 remote commits.
+
 *(2 smaller Round 1 notes — resolved in `HARDEN-04`: unused legacy constants `HELP`, `SAMPLE`, and `REMOTE_PAGE` had zero internal or packaging callers and were removed; `SettingsDialog` intentionally keeps `self._lang` fixed for the dialog lifetime so all labels, panel hints, and calibration messages stay in one consistent language until OK applies the new language. 3 smaller Round 4 notes deferred: `float_geometry` allows zero/negative dimensions if hand-edited in `config.json`, `packaging/build-deb.sh` exits silently if git `user.name`/`user.email` is unset outside CI, and pressing `V` in Interview mode while `voice_mode == "volume"` flips `conf["voice"]` without status feedback.)*
 
 ---
@@ -279,16 +300,19 @@
 - Downloading the live GitHub `k2-fsa/sherpa-onnx` release archives over the network to verify remote SHA-256 digests and real archive layouts.
 - Interactive compositor behavior (`WindowStaysOnTopHint`, panel geometry changes, physical multi-monitor hotplug, and macOS Cocoa menu-bar layering) on real GNOME/KDE/XFCE X11, Wayland, and macOS sessions.
 - End-to-end Docker builds and container tests for `.deb` and `AppImage` (`packaging/build-deb.sh`, `packaging/build-appimage.sh`, `packaging/test/test-deb.sh`, `packaging/test/test-appimage.sh`) and `shellcheck` (not installed locally in this environment).
+- Live physical iPhone/Android USB tethering (`ipheth` / `rndis_host`), Bluetooth PAN (`bnep0`), and Tailscale (`tailscale0` / `utun*`) interface transitions, live `ufw status` rules (requires root), and physical phone camera scanning of rendered QR codes (Round 5 unit/GUI tests verify sysfs/interface classification, ISO/IEC 18004 QR test vectors, and offscreen `QPainter` rendering).
 - Historical planning notes in `docs/superpowers/plans/2026-12-01-word-tracking.md`.
 
 ---
 
 ## Design Constraints
 
-- **Base stack (always required):** Python 3.10+ stdlib, `PySide6-Essentials>=6.9`, `numpy>=1.24`, `sounddevice>=0.4.6`. Base Subvoz must run, lint, and pass tests without optional extras installed.
+- **Base stack (always required):** Python 3.10+ stdlib, `PySide6-Essentials>=6.9`, `numpy>=1.24`, `sounddevice>=0.4.6`. Base Subvoz must run, lint, and pass tests without optional extras installed. **Zero new runtime dependencies** for Round 5: implement transport discovery (`remote_transports.py`) and Byte-mode QR encoding (`qr.py`) strictly with Python 3.10+ stdlib (no `qrcode` or `segno` dependency).
 - **Optional Speech stack (Round 2 `SPEECH-01`, user-approved 2026-12-01):** `[project.optional-dependencies] speech = ["sherpa-onnx>=1.12"]` (Apache-2.0, prebuilt `manylinux2014_x86_64` wheels for Python 3.10–3.15, zero transitive Python deps outside `sherpa-onnx-core`). Imported lazily/optionally (`SPEECH_OK = False` fallback); language models are downloaded on demand to `$XDG_DATA_HOME/subvoz/models/` (never bundled inside the Python package or git repo).
-- Preserve Qt-free purity of `config.py`, `audio.py`, `geometry.py`, `i18n.py`, `aligner.py`, `speech_models.py`, `speech.py`, and `interview.py`.
-- Keep existing `~/.config/subvoz/{config.json,guion.md,interview_deck.json}` (and one-time non-destructive migration from `~/.config/mirada` and `~/.local/share/mirada/models`) fully backward-compatible on upgrade (`app_mode` defaults to `"teleprompter"`, `voice_mode` defaults to `"volume"`, and `speech_lang` defaults to `"auto"`).
+- **100% local / direct remote transports:** Multi-transport remote support (`LAN / Wi-Fi`, `USB Tethering`, `Bluetooth PAN`, `Tailscale`) uses only local OS network interfaces on the already-running `0.0.0.0:<port>` `ThreadingHTTPServer` — no third-party cloud relay servers and no custom native iOS/Android companion apps required (Safari/Chrome opens the URL directly).
+- Preserve Qt-free purity of `config.py`, `audio.py`, `geometry.py`, `i18n.py`, `aligner.py`, `speech_models.py`, `speech.py`, `interview.py`, plus planned Round 5 modules `remote_transports.py` and `qr.py`.
+- Keep existing `~/.config/subvoz/{config.json,guion.md,interview_deck.json}` (and one-time non-destructive migration from `~/.config/mirada` and `~/.local/share/mirada/models`) fully backward-compatible on upgrade (`app_mode` defaults to `"teleprompter"`, `voice_mode` defaults to `"volume"`, `speech_lang` defaults to `"auto"`, and planned `remote_transport` defaults to `"auto"`).
+- Preserve `MainWindow._actions[0]` (`action.start`), `MainWindow.remote_url`, `is_lan()` / `pick_lan_ip()` exports in `src/subvoz/remote.py`, and `RemoteBridge.start(port, token, host="0.0.0.0", lang=None) -> str` backward compatibility.
 - Implement **one milestone per session**, stopping at each milestone boundary after full verification.
 
 ---
@@ -570,3 +594,84 @@
 - [x] Preserved disconnected saved `input_device` values in `SettingsDialog.device` (`src/subvoz/settings.py`) with bilingual `settings.mic_disconnected` labels (`src/subvoz/i18n.py`) matching `screen_box` (#36).
 - [x] Updated `uninstall.sh` to remove only `"$DATA/subvoz/venv"` (plus `rmdir "$DATA/subvoz"` when empty) by default while preserving `~/.local/share/subvoz/models/`, deleting `models/`, `config/subvoz`, and `~/.local/state/subvoz` only under `--purge` (#33).
 - [x] Added regression tests covering disconnected mic preservation, modular `InterviewWorkspace`/`InterviewHud` separation, and `uninstall.sh` default vs `--purge` behavior (`tests/test_gui_smoke.py`, `tests/test_config.py`); verified all gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `144 passed`, `PYTHONPATH="src" pytest -v` `90 passed, 3 skipped`, Qt-free 8/8, `bash -n uninstall.sh`, `desktop-file-validate`, `appstreamcli validate --no-net`).
+
+---
+
+## Round 5 — Compact Settings & Multi-Transport Phone Remote + QR Code Work Packages
+
+| Priority | ID | Work Package | Findings Covered | Effort | Status | Branch |
+| :---: | :---: | :--- | :---: | :---: | :---: | :--- |
+| **1** | **UI-01** | **Compact Scrollable Settings Dialog (`SettingsDialog`)** | #39 | S | `COMPLETED` | `feat/UI-01-compact-scrollable-settings` |
+| **2** | **REMOTE-01** | **Qt-Free Multi-Transport Discovery (`LAN` / `USB` / `Bluetooth PAN` / `Tailscale`) & Pure-Python QR Encoder** | #37, #38 | M | `PLANNED` | `feat/REMOTE-01-transports-and-qr-core` |
+| **3** | **REMOTE-02** | **Multi-Transport Remote Connection Dialog, QR Renderer, Live Refresh & Firewall/Dual-Link Guidance** | #37, #38 | M | `PLANNED` | `feat/REMOTE-02-remote-dialog-qr-ui` |
+
+### Intent, Goals & Non-Goals
+- **Why:** Many ISP-managed routers enable AP/Client Isolation (or separate 2.4 GHz / 5 GHz SSIDs), blocking direct LAN traffic from a phone to Subvoz (and tools like LocalSend) even when both devices share Wi-Fi. Users with iPhone or Android phones can bypass ISP isolation cleanly via **USB Tethering** (`ipheth` / `rndis_host` / `cdc_ether`), **Bluetooth PAN** (`bnep*`), or **Tailscale** (`100.64.0.0/10`), yet Subvoz currently displays only one static LAN IP computed once at start time, requires manually typing a 22-character `?t=` token on the phone, and gives no contextual `ufw` (`172.20.10.0/28` vs `192.168.1.0/24` vs `tailscale0`) or dual-link routing hints.
+- **Goals:**
+  1. Finalize and commit the in-progress compact scrollable `SettingsDialog` (`UI-01`) cleanly so Settings stays usable on 800×480 / 1366×768 laptop displays.
+  2. Discover and classify all reachable local phone remote endpoints (`LAN / Wi-Fi`, `USB Tethering`, `Bluetooth PAN`, `Tailscale`) and encode tokenized remote URLs into ISO/IEC 18004 QR matrices in pure Qt-free Python with **zero external dependencies** (`REMOTE-01`).
+  3. Provide a dedicated, bilingual **Remote Connection Dialog** (`RemoteDialog`) with a crisp `QPainter` QR code (4-module white quiet zone), live transport picker, one-click URL copy, live interface refresh while open, and copyable contextual `ufw` + dual-link Wi-Fi tips (`REMOTE-02`).
+- **Non-Goals / Anti-Goals:**
+  - No native iOS/Android companion app, raw Bluetooth BLE/SPP protocol (unsupported in iOS Safari), or `iproxy` host-to-device forwarding.
+  - No third-party cloud tunnel/relay dependencies (e.g., ngrok / cloudflared) or external Python QR libraries (`qrcode` / `segno`).
+  - No automatic execution of `sudo ufw` or `nmcli` mutations on the user's host — Subvoz only displays copyable, interface-sanitized commands.
+  - No background `QNetworkInterface`/sysfs polling when `RemoteDialog` is closed.
+
+### Specification Details
+
+#### `REMOTE-01` — Qt-Free Multi-Transport Discovery & Pure-Python QR Encoder
+1. **Configuration (`src/subvoz/config.py`):**
+   - Add `"remote_transport": "auto"` to `DEFAULTS`, validated against `REMOTE_TRANSPORTS = ("auto", "lan", "usb", "bluetooth", "tailscale")` in `sanitize()`.
+2. **Qt-Free Multi-Transport Discovery (`src/subvoz/remote_transports.py`):**
+   - `TRANSPORT_KINDS = ("lan", "usb", "bluetooth", "tailscale")`, `_VIRTUAL_PREFIXES`, `_CGNAT` (`100.64.0.0/10`), `_APPLE_HOTSPOT` (`172.20.10.0/28`).
+   - `@dataclass(frozen=True) class RemoteEndpoint(kind: str, interface: str, ip: str, subnet: str, is_default_route: bool, driver: str = "", is_hotspot: bool = False)` with `url(port: int, token: str) -> str`.
+   - `probe_linux_iface_meta(name: str) -> tuple[str, str]`: read-only Linux sysfs probe reading `/sys/class/net/<name>/device/driver` symlink basename and `DEVTYPE=` from `/sys/class/net/<name>/uevent`, rejecting invalid names containing `/` or `..` and degrading safely to `("", "")` on non-Linux or `OSError`.
+   - `classify_interface(name: str, ip: str, is_p2p: bool, *, prefixlen: int = 24, driver: str = "", devtype: str = "", is_default_route: bool = False) -> RemoteEndpoint | None`:
+     - Excludes loopback, link-local, public/non-private/non-CGNAT IPs, and container/VM virtual bridges (`docker`, `br-`, `virbr`, `veth`, `vmnet`, `vboxnet`, `lxc`, `lxd`, `podman`, `cni`).
+     - Classifies `"tailscale"` (`ip` in `100.64.0.0/10` with `is_p2p` or `tailscale`/`utun`/`ts` prefix), `"bluetooth"` (`bnep*` or `devtype == "bluetooth"` with private IPv4), `"usb"` (driver in `ipheth`/`rndis_host`/`cdc_ether`/`cdc_ncm`/`cdc_mbim`/`qmi_wwan`, `devtype == "gadget"`, or `usb`/`rndis`/`ipheth` prefix with private IPv4 — catching Ubuntu's `enx<mac>` predictable names for iPhone USB tethering), and `"lan"` (remaining non-p2p private IPv4, flagging `is_hotspot=True` when in `172.20.10.0/28`).
+     - Computes canonical network CIDR `subnet` via `ipaddress.IPv4Interface(f"{ip}/{prefixlen}").network` (clamped `prefixlen` in `8..32`; `"100.64.0.0/10"` for Tailscale).
+   - `discover_endpoints(route_ip: str, raw_interfaces: Sequence[tuple], *, meta_fn=None) -> list[RemoteEndpoint]`: accepts 3-tuples `(name, ip, is_p2p)` or 4-tuples `(name, ip, is_p2p, prefixlen)`, deduplicates by `(kind, ip)`, falls back gracefully when only virtual bridges or `route_ip` exist, and returns deterministic ordering (`lan` default route → `usb` → `bluetooth` → `tailscale` → other `lan`).
+   - `select_endpoint(endpoints: Sequence[RemoteEndpoint], preferred: str = "auto") -> RemoteEndpoint | None`: picks matching `preferred` kind if present, else first available in priority order.
+   - `is_lan(ip: str) -> bool` and `pick_lan_ip(route_ip, interfaces) -> str` kept 100% backward-compatible and re-exported from `src/subvoz/remote.py`.
+   - `ufw_command_for(endpoint: RemoteEndpoint, port: int) -> str` (validating interface names against `^[A-Za-z0-9_.:-]+$` and using `in on <iface>` for Tailscale or `from <subnet>` for LAN/USB/Bluetooth) and `needs_keep_wifi_hint(endpoint: RemoteEndpoint) -> bool` (`True` for `"usb"` and `"bluetooth"`).
+3. **Qt-Free Pure-Python QR Encoder (`src/subvoz/qr.py`):**
+   - ISO/IEC 18004 Byte-mode QR encoder supporting **Versions 1–10 at Error Correction Level M** (up to 213 UTF-8 bytes; raises `ValueError` on empty or oversized input).
+   - `QUIET_ZONE = 4` and `encode_qr(text: str, ec_level: str = "M") -> tuple[tuple[bool, ...], ...]` implementing GF(256) Reed-Solomon EC blocks/interleaving, finder/separator/timing/alignment patterns, dark module, BCH(15,5) format bits, BCH(18,6) version bits (v7–v10), and ISO penalty-minimizing mask selection (masks 0–7).
+   - Verified in `tests/test_qr.py` against ISO/IEC 18004 structural invariants and known reference QR test vectors plus realistic Subvoz tokenized URLs.
+
+#### `REMOTE-02` — Multi-Transport Remote Connection Dialog, QR Renderer, Live Refresh & Guidance
+1. **Remote Bridge Integration (`src/subvoz/remote.py`):**
+   - Extend `_interfaces()` to include `entry.prefixLength()` from `QNetworkInterface` (preserving compatibility with 3-tuple test fakes).
+   - Add `RemoteBridge.endpoints() -> list[RemoteEndpoint]` and `RemoteBridge.url_for(ip: str) -> str`; update `RemoteBridge.start(port, token, host="0.0.0.0", lang=None, transport="auto") -> str` to resolve the preferred transport URL while preserving default behavior and `self.error` separation on port conflicts.
+2. **Qt QR Widget & Connection Dialog (`src/subvoz/remote_dialog.py`):**
+   - `QrWidget(QWidget)`: renders `encode_qr(url)` via integer-scaled `QPainter` rects (`#000000` on solid `#FFFFFF`) with a strict 4-module white quiet zone so phone cameras scan reliably under dark desktop themes; renders a clean placeholder when inactive or on port error.
+   - `RemoteDialog(QDialog)`: compact, screen-bounded dialog (matching `UI-01` small-screen ergonomics) displaying:
+     - Honest server status (running port / disabled / port-bind error — never rendering errors as a URL or QR).
+     - Transport selector listing live `LAN / Wi-Fi`, `USB Tethering`, `Bluetooth PAN`, and `Tailscale` endpoints (with interface + IP labels) and clear empty/unavailable guidance when an alternate transport isn't active yet.
+     - Crisp `QrWidget` + read-only selectable URL `QLineEdit` + one-click **Copy URL** button (`QGuiApplication.clipboard()`).
+     - Manual **Refresh** button + periodic 2.5 s refresh `QTimer` active **only while the dialog is open** (stopped cleanly in `done()`).
+     - Contextual connection tips box showing the copyable `ufw` command for the selected transport (`172.20.10.0/28`, LAN subnet, or `tailscale0`) and, for USB/Bluetooth tethering, the concise `nmcli` `ipv4.never-default yes` tip to keep video calls on home Wi-Fi while Subvoz talks over USB/Bluetooth.
+3. **App, Settings, i18n & Docs (`src/subvoz/app.py`, `src/subvoz/settings.py`, `src/subvoz/i18n.py`, `README*.md`, `CONTRIBUTING.md`, `CHANGELOG.md`):**
+   - `MainWindow`: add `action.remote` toolbar entry (appended after existing actions so `self._actions[0]` stays `action.start`), `open_remote_dialog()`, and sync `conf["remote_transport"]` + `self.remote_url` + status bar when selection changes.
+   - `SettingsDialog`: add compact `remote_transport` combo (`auto`/`lan`/`usb`/`bluetooth`/`tailscale`) synced with `conf["remote_transport"]` plus a button to open `RemoteDialog` (or jump directly from the toolbar).
+   - `i18n.py`: add full Spanish/English strings with verified `{placeholder}` parity.
+   - Update `README.md`, `README.en.md`, `CONTRIBUTING.md` (module table including `interview_ui.py`, `interview_hud.py`, `remote_transports.py`, `qr.py`, `remote_dialog.py`), and `CHANGELOG.md`.
+
+### UI-01: Compact Scrollable Settings Dialog (`SettingsDialog`)
+- [x] Wrap `SettingsDialog` form content in a `QScrollArea` (`self.scroll_area`, `self._content`) with `_ScrollWheelGuard`, `_scaled_font()`, compact paired rows, screen-bounded `_fit_to_screen()` (with `None`-screen fallback), pinned `QDialogButtonBox`, and `ensureWidgetVisible(self.calib_msg)` (`src/subvoz/settings.py`) (#39).
+- [x] Add offscreen Qt regression test `test_settings_dialog_compact_and_scrollable_on_small_screens` in `tests/test_gui_smoke.py` covering 800×480 clamping, wheel-guard behavior, calibration message non-overflow, and `None`-screen fallback (`145/145` passing, `ruff check .` 0 errors).
+- [x] Re-verified all gates (`ruff check .` 0 errors, `QT_QPA_PLATFORM=offscreen pytest -v` `145 passed`, `PYTHONPATH="src" pytest -v` `90 passed, 3 skipped`, Qt-free 8/8, `desktop-file-validate`, `appstreamcli validate --no-net`), recorded in `CHANGELOG.md`, updated `SPEC.md`/`PROGRESS.md`, and committed cleanly on branch `feat/UI-01-compact-scrollable-settings`.
+
+### REMOTE-01: Qt-Free Multi-Transport Discovery (`LAN` / `USB` / `Bluetooth PAN` / `Tailscale`) & Pure-Python QR Encoder
+- [ ] Add `"remote_transport": "auto"` (`REMOTE_TRANSPORTS = ("auto", "lan", "usb", "bluetooth", "tailscale")`) to `src/subvoz/config.py` with validation tests in `tests/test_config.py`.
+- [ ] Implement Qt-free `src/subvoz/remote_transports.py` (`RemoteEndpoint`, `probe_linux_iface_meta()`, `classify_interface()`, `discover_endpoints()`, `select_endpoint()`, `is_lan()`, `pick_lan_ip()`, `ufw_command_for()`, `needs_keep_wifi_hint()`) and delegate/re-export `is_lan()` / `pick_lan_ip()` from `src/subvoz/remote.py` (#37).
+- [ ] Implement Qt-free, dependency-free ISO/IEC 18004 Byte-mode QR encoder `src/subvoz/qr.py` (`encode_qr()`, `QUIET_ZONE = 4`, Versions 1–10 Level M) (#38).
+- [ ] Add pure-Python unit test suites `tests/test_remote_transports.py` (Wi-Fi, Ubuntu `enx*` iPhone `ipheth` USB tether, Android `rndis_host` USB tether, `bnep0` Bluetooth PAN, `tailscale0`/`utun*` CGNAT, Docker/virtual bridge exclusion, UFW/interface sanitization) and `tests/test_qr.py` (ISO structural checks, reference test vectors, realistic tokenized Subvoz URLs, invalid/oversized error handling).
+- [ ] Verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 10/10 import check, `desktop-file-validate`, `appstreamcli validate --no-net`), update `SPEC.md`/`PROGRESS.md`, and commit on `feat/REMOTE-01-transports-and-qr-core`.
+
+### REMOTE-02: Multi-Transport Remote Connection Dialog, QR Renderer, Live Refresh & Firewall/Dual-Link Guidance
+- [ ] Extend `RemoteBridge` (`src/subvoz/remote.py`) to capture interface prefix lengths, expose `endpoints()` and `url_for()`, and honor `transport` preference in `start()` while keeping port-conflict error honesty and backward-compatible signatures (#37).
+- [ ] Implement `QrWidget` (integer-scaled `QPainter` QR renderer with 4-module white quiet zone) and `RemoteDialog` (transport picker, URL copy, live 2.5 s refresh while open with clean stop on close, contextual `ufw` + dual-link Wi-Fi tips) in `src/subvoz/remote_dialog.py` (#37, #38).
+- [ ] Wire `action.remote` / `open_remote_dialog()` into `MainWindow` (`src/subvoz/app.py`, preserving `_actions[0]` as `action.start`), add `remote_transport` selector to `SettingsDialog` (`src/subvoz/settings.py`), and add full bilingual `es`/`en` translations in `src/subvoz/i18n.py`.
+- [ ] Add offscreen Qt tests in `tests/test_remote.py` and `tests/test_gui_smoke.py` verifying `QrWidget` white quiet-zone & dark module pixels, `RemoteDialog` transport switching, clipboard copy, port-error honesty (no QR/URL on bind failure), refresh timer stop on close, and `MainWindow` toolbar/status/config persistence.
+- [ ] Update `README.md`, `README.en.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `SPEC.md`, and `PROGRESS.md`; verify all gates (`ruff check .`, offscreen + pure-Python `pytest`, Qt-free 10/10, `node --check`, `desktop-file-validate`, `appstreamcli validate --no-net`) and commit on `feat/REMOTE-02-remote-dialog-qr-ui`.
