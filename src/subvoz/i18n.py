@@ -120,6 +120,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "action.save": ("Guardar", "Save"),
     "action.save_as": ("Guardar como…", "Save as…"),
     "action.settings": ("Ajustes", "Settings"),
+    "action.remote": ("Remoto", "Remote"),
     "action.help": ("Ayuda", "Help"),
     "file.open_title": ("Abrir guion", "Open script"),
     "file.open_filter": ("Texto (*.txt *.md);;Todos (*)", "Text (*.txt *.md);;All (*)"),
@@ -237,10 +238,11 @@ TEXTS: dict[str, tuple[str, str]] = {
     ),
     "settings.remote": ("Remoto", "Remote"),
     "settings.remote_check": (
-        "Activar control remoto desde el teléfono (misma red Wi-Fi)",
-        "Enable phone remote control (same Wi-Fi network)",
+        "Activar control remoto desde el teléfono (Wi-Fi, USB, Bluetooth o Tailscale)",
+        "Enable phone remote control (Wi-Fi, USB, Bluetooth, or Tailscale)",
     ),
     "settings.port": ("Puerto", "Port"),
+    "settings.remote_transport": ("Transporte", "Transport"),
     "settings.calib_err": (
         "No se pudo abrir el micrófono: {err}",
         "Could not open microphone: {err}",
@@ -370,6 +372,65 @@ TEXTS: dict[str, tuple[str, str]] = {
         "No se pudo abrir el puerto {port}: {err}",
         "Could not open port {port}: {err}",
     ),
+    "remote.transport_auto": ("Automático", "Automatic"),
+    "remote.transport_lan": ("LAN / Wi-Fi", "LAN / Wi-Fi"),
+    "remote.transport_usb": ("Anclaje USB", "USB Tethering"),
+    "remote.transport_bluetooth": ("Bluetooth PAN", "Bluetooth PAN"),
+    "remote.transport_tailscale": ("Tailscale", "Tailscale"),
+    "remote_dlg.title": ("Control remoto desde el teléfono", "Phone Remote Control"),
+    "remote_dlg.status_active": ("Servidor activo en el puerto {port}", "Server active on port {port}"),
+    "remote_dlg.status_disabled": ("El control remoto está desactivado.", "Remote control is disabled."),
+    "remote_dlg.status_error": ("No se pudo iniciar: {err}", "Could not start: {err}"),
+    "remote_dlg.enable": ("Activar control remoto", "Enable remote control"),
+    "remote_dlg.transport": ("Transporte", "Transport"),
+    "remote_dlg.no_interfaces": ("Sin interfaces de red activas", "No active network interfaces"),
+    "remote_dlg.preferred_fallback": (
+        "El transporte preferido ({preferred}) no está activo; mostrando {active}.",
+        "Preferred transport ({preferred}) is not active; showing {active}.",
+    ),
+    "remote_dlg.hotspot_badge": ("punto de acceso", "hotspot"),
+    "remote_dlg.qr_placeholder_off": ("Control remoto desactivado", "Remote control disabled"),
+    "remote_dlg.qr_placeholder_error": ("Servidor no disponible", "Server unavailable"),
+    "remote_dlg.qr_placeholder_none": ("Sin dirección alcanzable", "No reachable address"),
+    "remote_dlg.url": ("URL", "URL"),
+    "remote_dlg.copy_url": ("Copiar URL", "Copy URL"),
+    "remote_dlg.copied": ("Copiado", "Copied"),
+    "remote_dlg.refresh": ("Actualizar", "Refresh"),
+    "remote_dlg.firewall": ("Firewall (ufw)", "Firewall (ufw)"),
+    "remote_dlg.copy_cmd": ("Copiar", "Copy"),
+    "remote_dlg.tip_lan": (
+        "Abre o escanea el QR con tu teléfono en la misma Wi-Fi. Si el router aísla clientes, "
+        "conecta por Anclaje USB, Bluetooth PAN o Tailscale y pulsa Actualizar.",
+        "Open or scan the QR from your phone on the same Wi-Fi. If your router isolates clients, "
+        "connect via USB Tethering, Bluetooth PAN, or Tailscale and click Refresh.",
+    ),
+    "remote_dlg.tip_hotspot": (
+        "Punto de acceso / anclaje de teléfono detectado ({subnet}). "
+        "Permite ese rango en ufw si el teléfono no carga la página.",
+        "Phone hotspot / tether detected ({subnet}). "
+        "Allow this subnet in ufw if the page does not load on your phone.",
+    ),
+    "remote_dlg.tip_dual_link": (
+        "Para mantener las videollamadas en tu Wi-Fi y usar {transport} solo para Subvoz:\n"
+        "nmcli connection modify \"<conexión>\" ipv4.never-default yes",
+        "To keep video calls on your Wi-Fi while using {transport} only for Subvoz:\n"
+        "nmcli connection modify \"<connection>\" ipv4.never-default yes",
+    ),
+    "remote_dlg.tip_tailscale": (
+        "Tailscale activo ({iface}). Asegúrate de tener Tailscale activado en tu teléfono y en este equipo.",
+        "Tailscale active ({iface}). Make sure Tailscale is enabled on both your phone and this computer.",
+    ),
+    "remote_dlg.tip_disabled": (
+        "Activa el control remoto para generar un código QR y conectar tu teléfono por "
+        "Wi-Fi, Anclaje USB, Bluetooth PAN o Tailscale.",
+        "Enable remote control to generate a QR code and connect your phone over "
+        "Wi-Fi, USB Tethering, Bluetooth PAN, or Tailscale.",
+    ),
+    "remote_dlg.tip_no_iface": (
+        "No se detectó ninguna red local. Conecta Wi-Fi, Anclaje USB, Bluetooth PAN o Tailscale y pulsa Actualizar.",
+        "No local network detected. Connect Wi-Fi, USB Tethering, Bluetooth PAN, or Tailscale and click Refresh.",
+    ),
+    "remote_dlg.close": ("Cerrar", "Close"),
 }
 
 

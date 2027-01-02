@@ -327,3 +327,54 @@ vm.runInNewContext(code, ctx);
     assert out["after3"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 2, "secs": 0}
     assert out["after4"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 2, "secs": 1}
     assert out["after5"] == {"tabs": 1, "tags": 1, "cards": 1, "beats": 2, "secs": 1}
+
+
+def test_bridge_endpoints_url_for_and_transport_selection(monkeypatch):
+    from subvoz import remote as remote_mod
+    from subvoz.remote_transports import RemoteEndpoint
+
+    ifaces = [
+        ("wlp2s0", "192.168.1.20", False, 24),
+        ("enx001122334455", "172.20.10.2", False, 28),
+        ("bnep0", "172.20.10.3", False, 28),
+        ("tailscale0", "100.97.55.101", True, 32),
+    ]
+    monkeypatch.setattr(remote_mod, "_route_ip", lambda: "192.168.1.20")
+    monkeypatch.setattr(remote_mod, "_interfaces", lambda: ifaces)
+    monkeypatch.setattr(
+        "subvoz.remote_transports.probe_linux_iface_meta",
+        lambda name: ("ipheth", "") if name == "enx001122334455" else ("", ""),
+    )
+
+    b = RemoteBridge()
+    assert b.url_for("192.168.1.20") == ""
+    eps = b.endpoints()
+    assert [(e.kind, e.ip, e.subnet) for e in eps] == [
+        ("lan", "192.168.1.20", "192.168.1.0/24"),
+        ("usb", "172.20.10.2", "172.20.10.0/28"),
+        ("bluetooth", "172.20.10.3", "172.20.10.0/28"),
+        ("tailscale", "100.97.55.101", "100.64.0.0/10"),
+    ]
+    assert all(isinstance(e, RemoteEndpoint) for e in eps)
+
+    try:
+        url_auto = b.start(0, TOKEN, host="127.0.0.1", transport="auto")
+        assert url_auto == f"http://192.168.1.20:{b.port}/?t={TOKEN}"
+        assert b.url_for("172.20.10.2") == f"http://172.20.10.2:{b.port}/?t={TOKEN}"
+        assert b.url_for("") == ""
+
+        url_usb = b.start(0, TOKEN, host="127.0.0.1", transport="usb")
+        assert url_usb == f"http://172.20.10.2:{b.port}/?t={TOKEN}"
+
+        url_ts = b.start(0, TOKEN, host="127.0.0.1", transport="tailscale")
+        assert url_ts == f"http://100.97.55.101:{b.port}/?t={TOKEN}"
+
+        # Sin interfaces activas (solo loopback), respalda limpiamente con local_ip().
+        monkeypatch.setattr(remote_mod, "_route_ip", lambda: "127.0.0.1")
+        monkeypatch.setattr(remote_mod, "_interfaces", lambda: [])
+        assert b.endpoints() == []
+        url_fallback = b.start(0, TOKEN, host="127.0.0.1", transport="usb")
+        assert url_fallback == f"http://127.0.0.1:{b.port}/?t={TOKEN}"
+    finally:
+        b.stop()
+        assert b.url_for("192.168.1.20") == ""

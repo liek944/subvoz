@@ -39,6 +39,7 @@ from .interview_ui import InterviewWorkspace
 from .interview_ui import StarCardDialog as StarCardDialog
 from .prompter import Prompter
 from .remote import RemoteBridge
+from .remote_dialog import RemoteDialog
 from .settings import SettingsDialog
 from .speech import WordTracker
 from .speech_models import MODELS, resolve_speech_lang
@@ -99,6 +100,7 @@ class MainWindow(QMainWindow):
         act("action.save_as", self.save_as)
         self.toolbar.addSeparator()
         act("action.settings", self.open_settings, "Ctrl+,")
+        act("action.remote", self.open_remote_dialog)
         act("action.help", self.show_help, "F1")
         self.toolbar.addSeparator()
         self.mode_box = QComboBox()
@@ -485,7 +487,10 @@ class MainWindow(QMainWindow):
     def apply_remote(self):
         if self.conf["remote"]:
             self.remote_url = self.remote.start(
-                int(self.conf["remote_port"]), self.conf["remote_token"], lang=self._lang()
+                int(self.conf["remote_port"]),
+                self.conf["remote_token"],
+                lang=self._lang(),
+                transport=self.conf.get("remote_transport", "auto"),
             )
             if self.remote.server is not None:
                 self.push_state()
@@ -498,6 +503,32 @@ class MainWindow(QMainWindow):
             self.remote.stop()
             self.remote_url = ""
         self.update_status()
+
+    def _enable_remote_from_dialog(self) -> None:
+        self.conf["remote"] = True
+        save_conf(self.conf)
+        self.apply_remote()
+
+    def open_remote_dialog(self):
+        saved_transport = self.conf.get("remote_transport", "auto")
+
+        def on_changed(url: str) -> None:
+            nonlocal saved_transport
+            if self.conf.get("remote_transport", "auto") != saved_transport:
+                saved_transport = self.conf["remote_transport"]
+                save_conf(self.conf)
+            if self.remote.server is not None and url != self.remote_url:
+                self.remote_url = url
+                self.update_status()
+
+        d = RemoteDialog(
+            self.remote,
+            self.conf,
+            on_enable=self._enable_remote_from_dialog,
+            on_selection_changed=on_changed,
+            parent=self,
+        )
+        d.exec()
 
     def on_remote(self, cmd: str, i: int):
         if self.prompter is None:

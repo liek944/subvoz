@@ -13,8 +13,13 @@ from urllib.parse import parse_qs, urlparse
 from PySide6.QtCore import QObject, Signal
 
 from .i18n import tr
+from .remote_transports import (
+    RemoteEndpoint,
+    discover_endpoints,
+    select_endpoint,
+)
 from .remote_transports import is_lan as is_lan
-from .remote_transports import pick_lan_ip
+from .remote_transports import pick_lan_ip as pick_lan_ip
 
 COMMANDS = {
     "toggle", "next", "prev", "faster", "slower", "fwd", "back", "restart", "section",
@@ -208,8 +213,8 @@ def _route_ip() -> str:
         return "127.0.0.1"
 
 
-def _interfaces() -> list[tuple[str, str, bool]]:
-    """(nombre, IPv4, es_punto_a_punto) de las interfaces activas."""
+def _interfaces() -> list[tuple[str, str, bool, int]]:
+    """(nombre, IPv4, es_punto_a_punto, prefixlen) de las interfaces activas."""
     try:
         from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
     except ImportError:
@@ -223,7 +228,7 @@ def _interfaces() -> list[tuple[str, str, bool]]:
         for entry in iface.addressEntries():
             ip = entry.ip()
             if ip.protocol() == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol:
-                out.append((iface.name(), ip.toString(), bool(f & flag.IsPointToPoint)))
+                out.append((iface.name(), ip.toString(), bool(f & flag.IsPointToPoint), entry.prefixLength()))
     return out
 
 
@@ -266,7 +271,24 @@ class RemoteBridge(QObject):
         self.port = 0
         self.error = ""
 
-    def start(self, port: int, token: str, host: str = "0.0.0.0", lang: str | None = None) -> str:
+    def endpoints(self) -> list[RemoteEndpoint]:
+        """Devuelve los endpoints locales activos clasificados por transporte."""
+        return discover_endpoints(_route_ip(), _interfaces())
+
+    def url_for(self, ip: str) -> str:
+        """Construye la URL autenticada para `ip`, o "" si el servidor no está activo."""
+        if self.server is None or not ip or not self.port or not self.token:
+            return ""
+        return f"http://{ip}:{self.port}/?t={self.token}"
+
+    def start(
+        self,
+        port: int,
+        token: str,
+        host: str = "0.0.0.0",
+        lang: str | None = None,
+        transport: str = "auto",
+    ) -> str:
         """Inicia el servidor. Devuelve la URL para el teléfono, o "" si falla (ver self.error)."""
         self.stop()
         self.token = token
@@ -335,7 +357,8 @@ class RemoteBridge(QObject):
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        return f"http://{local_ip()}:{self.port}/?t={token}"
+        ep = select_endpoint(self.endpoints(), transport)
+        return self.url_for(ep.ip if ep is not None else local_ip())
 
     def stop(self):
         if self.server:

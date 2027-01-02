@@ -38,9 +38,14 @@ Abre un *issue* con:
 | `src/subvoz/speech_models.py` | Catálogo de modelos EN/ES y descarga segura SHA-256, sin Qt |
 | `src/subvoz/speech.py` | Seguimiento de palabras sin conexión (`sherpa-onnx`), sin Qt |
 | `src/subvoz/interview.py` | Mazos de entrevista, tarjetas STAR/etiquetas y persistencia JSON `0600`, sin Qt |
+| `src/subvoz/remote_transports.py` | Descubrimiento y clasificación de transportes locales (`LAN`/`USB`/`Bluetooth`/`Tailscale`), sin Qt |
+| `src/subvoz/qr.py` | Codificador QR ISO/IEC 18004 en Python puro (v1–v10, nivel M), sin Qt |
 | `src/subvoz/emoji.py` | Detección y fuente de respaldo para emoji en color |
 | `src/subvoz/macos.py` | Nivel de ventana nativo en macOS sobre la barra de menú |
+| `src/subvoz/interview_ui.py` | Editor multi-pestaña de entrevistas y diálogo de historias STAR |
+| `src/subvoz/interview_hud.py` | Renderizado y controles del HUD de tarjetas de entrevista |
 | `src/subvoz/remote.py` | Servidor del control remoto |
+| `src/subvoz/remote_dialog.py` | Diálogo de conexión remota con código QR, selector de transporte y guía de red |
 | `src/subvoz/prompter.py` | Ventana del prompter |
 | `src/subvoz/settings.py` | Diálogo de ajustes |
 | `src/subvoz/app.py` | Ventana principal y punto de entrada |

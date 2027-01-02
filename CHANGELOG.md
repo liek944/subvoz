@@ -2,6 +2,7 @@
 
 ## Sin publicar
 
+- **Control remoto multi-transporte y código QR**: nuevo diálogo **Remoto** en la barra de herramientas con código QR escaneable (zona tranquila blanca de 4 módulos en Python puro, sin dependencias externas), selector de transporte en vivo (**LAN / Wi-Fi**, **Anclaje USB**, **Bluetooth PAN** y **Tailscale**), copia de URL en un clic, actualización automática solo mientras el diálogo está abierto y guía contextual copiable de `ufw` y doble enlace Wi-Fi (`ipv4.never-default yes`). También añade preferencia de transporte en Ajustes (`remote_transport`).
 - **Diálogo de Ajustes compacto y con desplazamiento**: envuelve el formulario en un `QScrollArea` con protección de rueda para combos/selectores (`_ScrollWheelGuard`), filas compactas, ajuste automático a pantallas pequeñas (`800×480` / `1366×768`) y botones Aceptar/Cancelar siempre visibles.
 
 ## 0.1.0 — 2026-12-31

@@ -15,7 +15,7 @@
 - **Seguimiento por voz sin conexión:** avanza mientras hablas — por volumen (por defecto) o por reconocimiento de palabras sin conexión (`sherpa-onnx`, inglés y español); no envía audio a ningún servidor.
 - **Secciones:** las líneas que empiezan con `#` se convierten en secciones a las que puedes saltar con `1-9` o `RePág`/`AvPág`.
 - **Modo Entrevista (dual):** cambia entre *Teleprompter* y *Entrevista* desde la barra de herramientas o Ajustes para gestionar pestañas de tarjetas aisladas (constructor STAR `S:`/`T:`/`A:`/`R:`, matriz transversal de etiquetas `[conflicto, liderazgo]`, vista completa o paso a paso `S`, temporizador de respuesta con alertas al 75 %/100 %, seguimiento opcional de puntos por voz sin conexión `V` con `sherpa-onnx`), ocultado instantáneo (`H`) y control remoto con pestañas, chips de etiquetas, progreso de puntos y paso de puntos.
-- **Control remoto** desde el teléfono en la misma Wi-Fi (opcional, autenticado con token, desactivado por defecto).
+- **Control remoto** desde el teléfono por Wi-Fi/LAN, Anclaje USB, Bluetooth PAN o Tailscale con código QR escaneable, copia en un clic y guía contextual de firewall (opcional, autenticado con token, desactivado por defecto).
 - **Idioma:** interfaz bilingüe en español e inglés (configurable en **Ajustes**).
 - **Migración automática desde Mirada:** si ya tenías datos en `~/.config/mirada` o modelos en `~/.local/share/mirada/models`, Subvoz los copia una sola vez al primer inicio sin borrar los archivos originales.
 - Modo espejo, cuenta regresiva, color y tamaño de letra, opacidad, emojis en color.
@@ -145,15 +145,15 @@ Subvoz se reubica sola si cambias la resolución, mueves el panel o conectas otr
 
 ### Control remoto desde el teléfono
 
-En **Ajustes**, activa **Control remoto**. En la barra inferior del editor aparece una dirección como `http://192.168.1.20:8765/?t=…`. Ábrela en el navegador del teléfono, conectado a la misma Wi-Fi. La dirección lleva un código secreto; sin él, el servidor no responde.
+En **Ajustes**, activa **Control remoto** (o pulsa **Remoto** en la barra de herramientas). El diálogo **Remoto** muestra un **código QR** escaneable, la URL con token y copia en un clic, actualización en vivo de interfaces y selector de transporte entre **LAN / Wi-Fi**, **Anclaje USB** (iPhone/Android), **Bluetooth PAN** y **Tailscale** (útil si el router del proveedor aísla clientes Wi-Fi). La dirección lleva un código secreto; sin él, el servidor no responde.
 
-Si usas un firewall, abre el puerto solo para tu red local, por ejemplo con `ufw`:
+Si usas un firewall, el diálogo muestra el comando `ufw` copiable adecuado para la subred o interfaz activa (por ejemplo `192.168.1.0/24`, `172.20.10.0/28` para punto de acceso/anclaje de iPhone, o `in on tailscale0`), además del consejo `nmcli ... ipv4.never-default yes` para mantener las videollamadas en tu Wi-Fi al usar USB/Bluetooth:
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp
 ```
 
-El tráfico va por HTTP sin cifrar: úsalo solo en redes de confianza.
+El tráfico va por HTTP sin cifrar (salvo sobre Tailscale): úsalo solo en redes de confianza.
 
 ## Limitaciones en Linux
 

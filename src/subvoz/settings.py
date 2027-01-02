@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .audio import AUDIO_OK, CALIBRATION_SECONDS, VoiceMeter, calibrate, input_devices
-from .config import APP_MODES, INTERVIEW_VIEWS, RANGES, SPEECH_LANGS, VOICE_MODES
+from .config import APP_MODES, INTERVIEW_VIEWS, RANGES, REMOTE_TRANSPORTS, SPEECH_LANGS, VOICE_MODES
 from .geometry import CAMERA_PRESETS, top_panel_height
 from .i18n import LANGUAGES, tr
 from .prompter import rect_tuple, target_screen
@@ -320,7 +320,17 @@ class SettingsDialog(QDialog):
         self.remote.setChecked(conf["remote"])
         f.addRow(self._t("settings.remote"), self.remote)
         self.port = QSpinBox(); self.port.setRange(1024, 65535); self.port.setValue(conf["remote_port"])
-        f.addRow(self._t("settings.port"), self.port)
+        self.remote_transport = _compact_combo(QComboBox(), 10)
+        for transport in REMOTE_TRANSPORTS:
+            self.remote_transport.addItem(self._t(f"remote.transport_{transport}"), transport)
+        idx = self.remote_transport.findData(conf.get("remote_transport", "auto"))
+        self.remote_transport.setCurrentIndex(max(0, idx))
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        row.addWidget(self.port)
+        row.addSpacing(4)
+        row.addWidget(QLabel(self._t("settings.remote_transport")))
+        row.addWidget(self.remote_transport, 1)
+        f.addRow(self._t("settings.port"), row)
 
         for cls in (QComboBox, QSpinBox, QSlider):
             for widget in self._content.findChildren(cls):
@@ -606,3 +616,4 @@ class SettingsDialog(QDialog):
         c["mirror"] = self.mirror.isChecked()
         c["remote"] = self.remote.isChecked()
         c["remote_port"] = self.port.value()
+        c["remote_transport"] = self.remote_transport.currentData()

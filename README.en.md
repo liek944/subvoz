@@ -15,7 +15,7 @@
 - **Offline voice tracking:** scrolls only while you speak — by volume (default) or offline word recognition (`sherpa-onnx`, EN/ES), never sending audio anywhere.
 - **Sections:** lines starting with `#` become sections you can jump to with `1-9` or `PgUp`/`PgDn`.
 - **Interview Mode (dual-mode):** switch between *Teleprompter* and *Interview* in the toolbar or Settings for multi-tab isolated cue-cards (STAR `S:`/`T:`/`A:`/`R:` story builder, cross-tab `[tag]` competency filter, full-card or beat-stepper `S` view, answer pacing timer with 75%/100% cues, optional offline voice beat check-off `V` with `sherpa-onnx`), instant stealth hide (`H`), and phone remote with tabs, cross-tab tag chips, live beat check-offs, and beat stepping.
-- **Remote control** from your phone on the same Wi-Fi (optional, token-authenticated, off by default).
+- **Remote control** from your phone over Wi-Fi/LAN, USB Tethering, Bluetooth PAN, or Tailscale with a scannable QR code, one-click URL copy, and contextual firewall guidance (optional, token-authenticated, off by default).
 - **Language:** bilingual Spanish and English interface (configurable in **Settings**).
 - **Automatic one-time migration from Mirada:** if you already have files in `~/.config/mirada` or models in `~/.local/share/mirada/models`, Subvoz copies them once on first run without deleting the originals.
 - Mirror mode, countdown, text color and size, background opacity, color emoji fallback.
@@ -109,6 +109,10 @@ The interface is available in Spanish and English (switch in **Settings → Lang
 ### Screens, camera and panels
 
 In **Settings** you can pick the interface language, which monitor the prompter uses, where your camera is (center, left, right or an exact percentage) and whether the notch goes below a top panel (default) or over it (for auto-hiding panels). The notch width is a percentage of the screen, so it looks right on a 1366 px laptop and on a 4K monitor. Subvoz repositions itself when the resolution, panel or monitors change, and redraws less often while paused to save battery.
+
+### Phone remote control
+
+Enable **Remote** in **Settings** or click **Remote** in the toolbar to open the connection dialog with a scannable **QR code**, one-click URL copy, live interface refresh, and transport switching across **LAN / Wi-Fi**, **USB Tethering** (iPhone/Android), **Bluetooth PAN**, and **Tailscale** (helpful when an ISP router enables Wi-Fi AP/Client isolation). The dialog also displays copyable `ufw` rules scoped to the active subnet or interface (`192.168.1.0/24`, `172.20.10.0/28`, or `tailscale0`) and a dual-link `nmcli` tip (`ipv4.never-default yes`) so video calls stay on Wi-Fi while Subvoz uses USB/Bluetooth tethering.
 
 ## Limitations on Linux
 

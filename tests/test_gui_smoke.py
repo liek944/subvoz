@@ -2499,3 +2499,236 @@ def test_settings_dialog_compact_and_scrollable_on_small_screens(qapp, tmp_path,
     assert d_none.width() <= 500
     d_none.close()
     qapp.processEvents()
+
+
+def test_qr_widget_renders_white_quiet_zone_and_dark_modules(qapp):
+    from subvoz.qr import QUIET_ZONE
+    from subvoz.remote_dialog import QrWidget
+
+    w = QrWidget()
+    w.resize(220, 220)
+    url = "http://192.168.1.20:8765/?t=abcdefghijklmnop123456"
+    w.set_text(url)
+    assert w.matrix is not None
+
+    img = w.grab().toImage()
+    n = len(w.matrix)
+    total = n + 2 * QUIET_ZONE
+    cell = max(1, min(w.width(), w.height()) // total)
+    qr_px = total * cell
+    ox = (w.width() - qr_px) // 2
+    oy = (w.height() - qr_px) // 2
+
+    white = (255, 255, 255)
+    black = (0, 0, 0)
+    # Zona tranquila blanca de 4 módulos en los 4 bordes.
+    for x, y in (
+        (ox + cell, oy + cell),
+        (ox + qr_px - cell, oy + cell),
+        (ox + cell, oy + qr_px - cell),
+        (ox + qr_px - cell, oy + qr_px - cell),
+    ):
+        c = img.pixelColor(x, y)
+        assert (c.red(), c.green(), c.blue()) == white
+
+    # Módulos oscuros del patrón de búsqueda superior izquierdo (fila 0, col 0).
+    fx = ox + QUIET_ZONE * cell + cell // 2
+    fy = oy + QUIET_ZONE * cell + cell // 2
+    fc = img.pixelColor(fx, fy)
+    assert (fc.red(), fc.green(), fc.blue()) == black
+
+    # Texto vacío o demasiado largo limpia la matriz sin lanzar excepción.
+    w.set_text("", "No QR")
+    assert w.matrix is None
+    w.grab()
+    w.set_text("x" * 400, "Too long")
+    assert w.matrix is None
+    w.close()
+    qapp.processEvents()
+
+
+def test_remote_dialog_transports_copy_refresh_and_error_honesty(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QGuiApplication
+
+    from subvoz.config import load_conf
+    from subvoz.remote import RemoteBridge
+    from subvoz.remote_dialog import RemoteDialog
+    from subvoz.remote_transports import RemoteEndpoint
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    conf = load_conf()
+    conf["language"] = "en"
+
+    lan_ep = RemoteEndpoint("lan", "wlp2s0", "192.168.1.20", "192.168.1.0/24", True)
+    usb_ep = RemoteEndpoint("usb", "enx001122334455", "172.20.10.2", "172.20.10.0/28", False, "ipheth", True)
+    ts_ep = RemoteEndpoint("tailscale", "tailscale0", "100.97.55.101", "100.64.0.0/10", False)
+
+    current_eps: list[RemoteEndpoint] = [lan_ep, usb_ep, ts_ep]
+    bridge = RemoteBridge()
+    monkeypatch.setattr(bridge, "endpoints", lambda: list(current_eps))
+
+    # 1. Estado desactivado: sin QR/URL, con botón para activar.
+    enabled_urls: list[str] = []
+
+    def do_enable():
+        conf["remote"] = True
+        bridge.start(0, conf["remote_token"], host="127.0.0.1", lang="en")
+
+    d = RemoteDialog(
+        bridge,
+        conf,
+        on_enable=do_enable,
+        on_selection_changed=lambda u: enabled_urls.append(u),
+    )
+    assert d.qr_widget.matrix is None
+    assert d.url_edit.text() == ""
+    assert not d.copy_url_btn.isEnabled()
+    assert not d.enable_btn.isHidden()
+    assert not d.refresh_timer.isActive()
+
+    try:
+        # Mostrar activa el temporizador de actualización en vivo.
+        d.show()
+        qapp.processEvents()
+        assert d.refresh_timer.isActive()
+
+        # Activar desde el diálogo levanta el servidor y llena QR + transporte + ufw.
+        d.enable_btn.click()
+        qapp.processEvents()
+        assert bridge.server is not None
+        assert d.qr_widget.matrix is not None
+        expected_lan = bridge.url_for("192.168.1.20")
+        assert d.url_edit.text() == expected_lan
+        assert d.copy_url_btn.isEnabled()
+        assert "192.168.1.0/24" in d.ufw_edit.text()
+
+        # Copiar URL y copiar comando ufw al portapapeles.
+        d.copy_url_btn.click()
+        assert QGuiApplication.clipboard().text() == expected_lan
+        d.copy_ufw_btn.click()
+        assert QGuiApplication.clipboard().text() == d.ufw_edit.text()
+
+        # Cambiar a USB actualiza conf, QR, URL, ufw (172.20.10.0/28) y guía dual-link nmcli.
+        d.transport_box.setCurrentIndex(1)
+        qapp.processEvents()
+        expected_usb = bridge.url_for("172.20.10.2")
+        assert conf["remote_transport"] == "usb"
+        assert d.url_edit.text() == expected_usb
+        assert "172.20.10.0/28" in d.ufw_edit.text()
+        assert "ipv4.never-default yes" in d.tips_label.text()
+        assert enabled_urls[-1] == expected_usb
+
+        # Cambiar a Tailscale usa regla `in on tailscale0`.
+        d.transport_box.setCurrentIndex(2)
+        qapp.processEvents()
+        assert conf["remote_transport"] == "tailscale"
+        assert f"in on tailscale0 to any port {bridge.port}" in d.ufw_edit.text()
+
+        # Cerrar detiene el temporizador de actualización para no hacer polling en segundo plano.
+        d.done(0)
+        qapp.processEvents()
+        assert not d.refresh_timer.isActive()
+
+        # 2. Preferencia ausente inicialmente (usb) -> muestra aviso de respaldo y cambia al aparecer USB.
+        conf["remote_transport"] = "usb"
+        current_eps[:] = [lan_ep]
+        d_live = RemoteDialog(bridge, conf)
+        assert d_live.url_edit.text() == bridge.url_for("192.168.1.20")
+        assert not d_live.fallback_label.isHidden()
+
+        current_eps[:] = [lan_ep, usb_ep]
+        d_live.refresh()
+        assert d_live.url_edit.text() == bridge.url_for("172.20.10.2")
+        assert d_live.fallback_label.isHidden()
+        d_live.close()
+
+        # 3. Error de puerto: jamás muestra el error como URL ni genera QR.
+        bridge.stop()
+        bridge.error = "Could not open port 8765: Address already in use"
+        d_err = RemoteDialog(bridge, conf)
+        assert "8765" in d_err.status_label.text()
+        assert d_err.url_edit.text() == ""
+        assert d_err.qr_widget.matrix is None
+        assert not d_err.copy_url_btn.isEnabled()
+        assert d_err.ufw_row_widget.isHidden()
+        d_err.close()
+
+        # 4. Ajuste en pantalla pequeña (800x480) y sin pantalla (None).
+        class _SmallScreen:
+            def availableGeometry(self):
+                return QRect(0, 0, 800, 480)
+
+        monkeypatch.setattr(RemoteDialog, "_dialog_screen", lambda self: _SmallScreen())
+        d_small = RemoteDialog(bridge, conf)
+        assert d_small.height() <= 480 - 70
+        assert d_small.width() <= 800 - 40
+        d_small.close()
+
+        monkeypatch.setattr(RemoteDialog, "_dialog_screen", lambda self: None)
+        d_none = RemoteDialog(bridge, conf)
+        assert d_none.height() <= 560
+        assert d_none.width() <= 540
+        d_none.close()
+    finally:
+        bridge.stop()
+        qapp.processEvents()
+
+
+def test_mainwindow_remote_action_settings_transport_and_persistence(qapp, tmp_path, monkeypatch):
+    from subvoz import app as app_mod
+    from subvoz.config import REMOTE_TRANSPORTS, load_conf
+    from subvoz.remote_dialog import RemoteDialog
+    from subvoz.remote_transports import RemoteEndpoint
+    from subvoz.settings import SettingsDialog
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    lan_ep = RemoteEndpoint("lan", "wlp2s0", "192.168.1.20", "192.168.1.0/24", True)
+    usb_ep = RemoteEndpoint("usb", "enx001122334455", "172.20.10.2", "172.20.10.0/28", False, "ipheth", True)
+
+    w = app_mod.MainWindow()
+    monkeypatch.setattr(w.remote, "endpoints", lambda: [lan_ep, usb_ep])
+
+    try:
+        # _actions[0] sigue siendo action.start y action.remote existe y se traduce.
+        assert w._actions[0][1] == "action.start"
+        remote_act = next(a for a, k in w._actions if k == "action.remote")
+        assert remote_act.text() == "Remoto"
+        w.conf["language"] = "en"
+        w.apply_language("es")
+        assert remote_act.text() == "Remote"
+
+        # SettingsDialog expone y guarda remote_transport.
+        sd = SettingsDialog(w.conf, w)
+        assert [sd.remote_transport.itemData(i) for i in range(sd.remote_transport.count())] == list(REMOTE_TRANSPORTS)
+        sd.remote.setChecked(True)
+        sd.port.setValue(w.conf["remote_port"])
+        sd.remote_transport.setCurrentIndex(sd.remote_transport.findData("usb"))
+        sd.apply()
+        sd.close()
+        assert w.conf["remote_transport"] == "usb"
+
+        # apply_remote usa el transporte configurado.
+        w.conf["remote_port"] = 0
+        w.apply_remote()
+        assert w.remote.server is not None
+        assert w.remote_url == f"http://172.20.10.2:{w.remote.port}/?t={w.conf['remote_token']}"
+        assert w.remote_url in w.status.currentMessage()
+
+        # open_remote_dialog sincroniza cambios de transporte en vivo y persiste config.json.
+        def fake_exec(dlg: RemoteDialog) -> int:
+            dlg.transport_box.setCurrentIndex(0)  # cambia de USB a LAN
+            return 0
+
+        monkeypatch.setattr(RemoteDialog, "exec", fake_exec)
+        w.open_remote_dialog()
+        assert w.conf["remote_transport"] == "lan"
+        assert w.remote_url == f"http://192.168.1.20:{w.remote.port}/?t={w.conf['remote_token']}"
+        assert w.remote_url in w.status.currentMessage()
+        assert load_conf()["remote_transport"] == "lan"
+    finally:
+        w.conf["remote"] = False
+        w.apply_remote()
+        w.close()
+        qapp.processEvents()
